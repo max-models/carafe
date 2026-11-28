@@ -30,7 +30,7 @@ velocity and temperature of their heavy reactants (their centre of mass), so a
 reaction that only moves particles between species conserves momentum and heat.
 
 **The plasma** is an input (`NeutralFluid2D.set_plasma`, or
-`NeutralFluid2D.plasma_from` a `carafe.spatial.Fluid2D` state): its
+`NeutralFluid2D.plasma_from` a `carafe.spatial.Fluid` state): its
 densities and ``T_e`` for the reactions, the ions' velocities and temperature for the
 collisions, and the ion flux to each wall face, which comes back as neutrals
 (``ion_wall_products``, e.g. ``H3+ -> H2 + H``). The reactions are the
@@ -53,7 +53,7 @@ ions come back accommodated). An `Opening` (the grid) lets the fraction
 its faces, ``(2 + z / 2) k T`` per particle). In the momentum equation the walls are
 no-slip; the species' fluxes through them are the kinetic ones above.
 
-**Discretisation**: the cells and faces of `carafe.spatial.Fluid2D`
+**Discretisation**: the cells and faces of `carafe.spatial.Fluid`
 (a `carafe.spatial.CellGrid` or a single-level
 `carafe.spatial.PatchGrid`, r–z or a cut; a face to a cell outside the
 region is a wall, a ``"neumann"`` edge a symmetry plane). Finite volumes, every species'
@@ -81,7 +81,7 @@ quadrature of the drifting half Maxwellian; the nuclei (``n_H + 2 n_H2``) conser
 round-off over time steps with reflecting walls (and changing by exactly the ionized
 nuclei with ionization on); the 0D limit (a closed box with a uniform plasma) against a
 direct ODE solve, with first-order convergence in the time step; and the BUG driver
-coupled to `carafe.spatial.Fluid2D` (depletion, heating, the nuclei
+coupled to `carafe.spatial.Fluid` (depletion, heating, the nuclei
 balance of inlet, grid and ions).
 
 Data: the collision rate coefficients, the wall probabilities, the accommodation and
@@ -115,7 +115,7 @@ from carafe.spatial.regions import PlasmaRegion
 from carafe.species import Species
 
 if TYPE_CHECKING:
-    from carafe.spatial.fluid import Fluid2D, Fluid2DState
+    from carafe.spatial.fluid import Fluid, FluidState
     from carafe.spatial.patches import PatchGrid
 
 __all__ = [
@@ -596,7 +596,7 @@ class NeutralFluid2D:
     # --- geometry --------------------------------------------------------------------
 
     def _faces(self, grid: CellGrid | PatchGrid) -> None:
-        """The interior faces and the walls, in region-cell indices (as Fluid2D's).
+        """The interior faces and the walls, in region-cell indices (as Fluid's).
 
         The divergence and the gradient are sparse matrices, so that the residual
         takes a batch of states at once (the columns of the Jacobian).
@@ -976,8 +976,8 @@ class NeutralFluid2D:
             if r.temperature == "electron"
         }
 
-    def plasma_from(self, fluid: Fluid2D, state: Fluid2DState) -> None:
-        """Set the plasma of a `carafe.spatial.Fluid2D` state.
+    def plasma_from(self, fluid: Fluid, state: FluidState) -> None:
+        """Set the plasma of a `carafe.spatial.Fluid` state.
 
         Its densities, ``T_e``, ion velocities and gas temperature (the ions'), and its
         ion fluxes to the walls, matched to this model's wall faces (the two must be on
@@ -1462,7 +1462,7 @@ class NeutralFluid2D:
         """Solve the (backward Euler or steady) equations; return the solution and success.
 
         Newton's method with the finite-difference Jacobian, kept while the steps
-        shrink fast (as `carafe.spatial.Fluid2D`'s), the residuals'
+        shrink fast (as `carafe.spatial.Fluid`'s), the residuals'
         scales held at those of the start.
         """
         if max_iterations is None:
@@ -1685,7 +1685,7 @@ class CoupledNeutrals:
         history: The largest relative change of a neutral density after each pass.
     """
 
-    plasma: Fluid2DState
+    plasma: FluidState
     neutrals: NeutralState
     passes: int
     converged: bool
@@ -1694,7 +1694,7 @@ class CoupledNeutrals:
 
 @method(
     equations={
-        "pass": r"N^{k+1} = \text{steady } \texttt{NeutralFluid2D}(\text{plasma}^k), \qquad \text{plasma}^{k+1} = \text{steady } \texttt{Fluid2D}\big(r N^{k+1} + (1 - r) N^k,\ \langle T_g\rangle\big)",
+        "pass": r"N^{k+1} = \text{steady } \texttt{NeutralFluid2D}(\text{plasma}^k), \qquad \text{plasma}^{k+1} = \text{steady } \texttt{Fluid}\big(r N^{k+1} + (1 - r) N^k,\ \langle T_g\rangle\big)",
         "mean_free_path": r"\lambda_i \leftarrow \lambda_i\,\frac{\langle N\rangle_\mathrm{start}}{\langle N\rangle}",
         "stop": r"\max_s \frac{\max|\Delta n_s|}{\max n_s} < \text{tolerance} \ (10^{-3}), \quad \text{at most 30 passes}",
     },
@@ -1705,9 +1705,9 @@ class CoupledNeutrals:
     components=(NeutralFluid2D,),
 )
 def couple_neutrals(
-    plasma: Fluid2D,
+    plasma: Fluid,
     neutrals: NeutralFluid2D,
-    plasma_guess: Fluid2DState | np.ndarray,
+    plasma_guess: FluidState | np.ndarray,
     neutral_guess: NeutralState | np.ndarray,
     *,
     tolerance: float = 1.0e-3,

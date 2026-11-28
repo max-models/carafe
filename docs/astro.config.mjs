@@ -24,7 +24,7 @@ export default defineDocs({
 			'carafe.irm': 'Ionization region model',
 			'carafe.fluid1d': 'Fluid 1D',
 			'carafe.spatial.grid': 'Cell grid',
-			'carafe.spatial.fluid': 'Fluid 2D',
+			'carafe.spatial.fluid': 'Plasma fluid',
 			'carafe.spatial.inductive': 'Inductive field 2D',
 			'carafe.spatial.edges': 'Edge grid',
 			'carafe.spatial.cutcell': 'Cut cells',

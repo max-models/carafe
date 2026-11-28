@@ -1,9 +1,9 @@
-"""A 2D multi-species fluid of the RF driver plasma, in r–z or in a cut.
+"""A multi-species plasma fluid on cells: r–z, a 2D cut, or 1D–3D patches.
 
-Step R3.3 of the RF-driver plan: the plasma that `InductiveField2D` heats, on the
-same cells. Every fluid species ``s`` of charge ``z_s`` obeys its continuity equation,
-the ions their momentum equation, and the electrons drift and diffuse and carry their
-energy:
+`Fluid` is the plasma that `InductiveField2D` heats, on the same cells (2D), and the
+same fluid on the leaf cells of a 1D, 2D or 3D patchwork hierarchy. Every fluid species
+``s`` of charge ``z_s`` obeys its continuity equation, the ions their momentum equation,
+and the electrons drift and diffuse and carry their energy:
 
     dn_s/dt + div Gamma_s = S_s,
     d(n_i v_i)/dt + div(n_i v_i v_i) = (z_i e / M_i) n_i E - (e T_g / M_i) grad n_i
@@ -28,9 +28,10 @@ electron (`InductiveSolution.lorentz_force`), which pushes the electrons away
 from the coil (it does no work: a magnetic force does none, and its work on the drift
 comes out of the RF motion, whose power ``p_RF`` already is). The sources come from
 `carafe.reactions.Reaction` objects, rates from plasmacoll, at the local
-``T_e``; the gas is a fixed background (``fixed``), as in NIBS'22 and step R3.5's first
-form. The electrons' mobility is a constant or ``e / (m_e nu)`` with ``nu`` the rate of
-the ``momentum_transfer`` reactions per electron, the same ``nu`` the field takes.
+``T_e``; the gas is a fixed background (``fixed``), as in NIBS'22 (a neutral model can
+replace it, `set_gas`). The electrons' mobility is a constant or ``e / (m_e nu)`` with
+``nu`` the rate of the ``momentum_transfer`` reactions per electron, the same ``nu`` the
+field takes.
 
 Two closures of the potential:
 
@@ -51,13 +52,19 @@ Two closures of the potential:
   resolved.
 
 The form of the ion momentum equation and the wall conditions of Zielke et al.'s model
-are in Zielke's thesis, not yet read (the plan's R0); the ones here are the textbook
+are in Zielke's thesis, not yet read; the ones here are the textbook
 ones above.
 
 Grid: the plasma's cells of a `carafe.spatial.CellGrid` (tensor, uniform or
-stretched; r–z or the cut) or the leaf cells of a
-`carafe.spatial.PatchGrid`, refined or not; their faces from
-``grid.transport_faces()``. The plasma is the
+stretched; r–z or the cut) or the leaf cells of a `carafe.spatial.PatchGrid` (or of a
+`patchwork.AMRHierarchy`, which the model wraps in one), refined or not; their faces
+from ``grid.transport_faces()``. The two grids divide the work: the tensor grid is
+the inductive field's (stretched, r–z, its curl-curl), the patches are patchwork's
+leaf cells (`patchwork.CompositeCells`) in 1D, 2D (a cut or r–z) and 3D (Cartesian),
+the fluid's grid wherever it does not share the field's cells; the model itself only
+takes the cells' volumes and their faces, so it is one code for all of them. In ``d``
+dimensions an ion with inertia has ``d`` velocity components (in r–z, ``v_r`` and
+``v_z``) and the electron force ``d`` components. The plasma is the
 `carafe.spatial.PlasmaRegion` (or every cell): a face to a cell outside it is
 a wall; so is the domain's edge, except a ``"neumann"`` edge (a symmetry plane), a
 periodic seam and the axis of an r–z domain.
@@ -73,7 +80,7 @@ The work of the field ``Gamma . E`` on a face is
 shared between its two cells in proportion to their distances to it. Backward Euler,
 every equation implicit, solved by Newton's method in the logarithms of the densities
 and of ``w``, the Jacobian by finite differences on a distance-2 colouring of the cells.
-`Fluid2D.steady_state` steps in pseudo-time with a growing step, then solves the
+`Fluid.steady_state` steps in pseudo-time with a growing step, then solves the
 steady equations.
 
 On refined patches all levels take one common step: the equations are implicit, so no
@@ -90,7 +97,9 @@ takes the fine ones from the start (the tests check the two against each other).
 face between levels the coarse value is interpolated along the face to its middle, on
 the line through the finer centre (quadratic through the coarse cell and its two
 neighbours of its size, as patchwork's `patchwork.CellOperator` does): the
-ghost value of the finer cell, so the face's difference is consistent. Densities,
+ghost value of the finer cell, so the face's difference is consistent. In 3D the face
+is a rectangle and the coarse value is the coarse cell's plus the quadratic corrections
+along both of its directions (five coarse cells, as patchwork's). Densities,
 ``w``, temperatures and mobilities are interpolated in their logarithms (they stay
 positive), the potential and the ion velocities linearly.
 
@@ -108,7 +117,12 @@ of a driver and its balances against the global model. On refined patches
 (``tests/unit/test_fluid2d_patches.py``): particles and energy over a step on three
 levels to round-off, the faces between levels cancelling exactly, patchwork's refluxed
 explicit update with these fluxes; a smooth blob converging with the uniform grid as
-fine as the patches, and a narrow one that two levels resolve and the base cannot.
+fine as the patches, and a narrow one that two levels resolve and the base cannot. In
+3D (``tests/unit/test_fluid3d.py``): a state uniform along a periodic ``z`` is the 2D
+one, a slab uniform in ``y`` and ``z`` is `carafe.Fluid1D`, particles and energy over a
+step on three levels to round-off, ambipolar diffusion in a box against the decay of
+its fundamental mode, and a smooth blob on refined patches converging with the
+uniform fine grid.
 """
 
 from __future__ import annotations
@@ -134,11 +148,13 @@ from carafe.spatial.grid import CellField, CellGrid
 from carafe.spatial.regions import PlasmaRegion
 
 if TYPE_CHECKING:
+    from patchwork import AMRHierarchy
+
     from carafe.spatial.coupling import PlasmaProfile
     from carafe.spatial.inductive import InductiveSolution
     from carafe.spatial.patches import PatchGrid
 
-__all__ = ["Fluid2D", "Fluid2DState"]
+__all__ = ["Fluid", "FluidState"]
 
 E = ELEMENTARY_CHARGE
 EPSILON_0 = 8.8541878128e-12
@@ -166,7 +182,7 @@ def _smooth_max(a: np.ndarray, b: np.ndarray, width: np.ndarray) -> np.ndarray:
 
 
 @dataclass
-class Fluid2DState:
+class FluidState:
     """The fluid on the grid: fields over the grid's cells, zero outside the plasma.
 
     Attributes:
@@ -174,8 +190,9 @@ class Fluid2DState:
         plasma: The plasma cells (a mask of the grid's shape).
         unknowns: The model's vector of unknowns, to continue from.
         densities: Density of every species [m^-3], the electrons included.
-        velocities: In-plane velocity ``(v_1, v_2)`` [m/s] of every ion with inertia
-            (``(v_x, v_y)`` in a cut, ``(v_r, v_z)`` in r–z).
+        velocities: Velocity components [m/s] of every ion with inertia, one per axis
+            of the grid (``(v_x, v_y)`` in a cut, ``(v_r, v_z)`` in r–z, ``(v_x, v_y,
+            v_z)`` in 3D).
         electron_temperature: ``T_e`` [eV].
         potential: ``phi`` [V].
         reaction_rates: Volume rate of every reaction [m^-3 s^-1].
@@ -187,7 +204,7 @@ class Fluid2DState:
     plasma: np.ndarray
     unknowns: np.ndarray
     densities: dict[str, np.ndarray]
-    velocities: dict[str, tuple[np.ndarray, np.ndarray]]
+    velocities: dict[str, tuple[np.ndarray, ...]]
     electron_temperature: np.ndarray
     potential: np.ndarray
     reaction_rates: dict[str, np.ndarray]
@@ -195,7 +212,10 @@ class Fluid2DState:
     converged: bool = True
 
     def total(self, values: np.ndarray) -> float:
-        """The integral of a field over the plasma (per metre along ``z`` in a cut)."""
+        """The integral of a field over the plasma (per metre along ``z`` in a cut).
+
+        Per square metre of the slab on a 1D grid.
+        """
         return float(np.sum(values[self.plasma] * self.grid.cell_volumes[self.plasma]))
 
     @property
@@ -217,7 +237,6 @@ class Fluid2DState:
         dims = self.grid.dims
         species = list(self.densities)
         reactions = list(self.reaction_rates)
-        first, second = self.grid.coordinate_names
         data = {
             "density": variable(
                 ("species", *dims),
@@ -238,7 +257,7 @@ class Fluid2DState:
         }
         ions = list(self.velocities)
         if ions:
-            for k, axis in enumerate((first, second)):
+            for k, axis in enumerate(self.grid.coordinate_names):
                 data[f"velocity_{axis}"] = variable(
                     ("ion", *dims),
                     [self.velocities[s][k] for s in ions],
@@ -277,7 +296,7 @@ def _ambipolar_problem() -> ConvergenceProblem:
     def error(h: float) -> float:
         edges = np.linspace(0.0, size, round(size / h) + 1)
         grid = CellGrid(edges, [0.0, 1.0], boundaries=("dirichlet", "periodic"))
-        fluid = Fluid2D(
+        fluid = Fluid(
             grid,
             [FluidSpecies(ELECTRON, mu_e), FluidSpecies(ion, mu_i)],
             ions="drift-diffusion",
@@ -312,7 +331,8 @@ def _ambipolar_problem() -> ConvergenceProblem:
         r"ions at $T_g$, born at rest, $L_i$ the rate of the reactions destroying them; the gas a fixed background unless coupled",
         r"the quasi-neutral sheath edge takes the wall cell's density, a first-order error $u_B h/(2D)$; Poisson needs the Debye length resolved",
         r"$\mathrm{smoothmax}(a, b) = \tfrac12(a + b + \sqrt{(a - b)^2 + \epsilon^2})$, $\epsilon = 10^{-2} u_B$; the RF force does no work",
-        r"coarse-fine faces: the coarse value interpolated quadratically along the face to its middle (logarithms of positive fields)",
+        r"coarse-fine faces: the coarse value interpolated quadratically along the face to its middle (logarithms of positive fields); in 3D the corrections along both directions of the face added",
+        r"1D, 2D (a cut or r–z) and 3D Cartesian grids: one velocity component per axis",
         r"the order is that of ambipolar diffusion in a slab from a uniform source (the problem of the tests)",
     ),
     references=(
@@ -323,11 +343,13 @@ def _ambipolar_problem() -> ConvergenceProblem:
     components=(scharfetter_gummel, CellGrid.transport_faces, Reaction),
     problem=_ambipolar_problem,
 )
-class Fluid2D:
+class Fluid:
     """The plasma on the cells of a grid; see the module docstring.
 
     Args:
-        grid: A `CellGrid` or a `PatchGrid` (the field's).
+        grid: A `CellGrid` or a `PatchGrid` (the field's), or a
+            `patchwork.AMRHierarchy` of one to three dimensions (wrapped in a
+            `PatchGrid`, its non-periodic edges walls).
         species: The fluid species, the electrons (``"e"``) included; a species'
             ``mobility`` sets an ion's friction on the gas, ``e / (M mu)``, and
             ``diffusion`` overrides the Einstein relation of the drift-diffusion
@@ -347,8 +369,8 @@ class Fluid2D:
             has inertia either way.
         heating: The power to the electrons [W/m^3], a cell field: the field's
             ``1/2 Re(J E*)`` (see `set_field`).
-        electron_force: The in-plane force on an electron [N], two cell fields: the
-            field's RF-averaged Lorentz force (see `set_field`).
+        electron_force: The force on an electron [N], one cell field per axis of the
+            grid: the field's RF-averaged Lorentz force (see `set_field`).
         sources: External volume sources ``{species: rate}`` [m^-3 s^-1]; ions are
             born at rest.
         momentum_transfer: Names of the reactions whose rates per electron make up the
@@ -369,13 +391,16 @@ class Fluid2D:
         """The coarse values on the faces between levels: their cells and weights.
 
         Across a face between leaf cells of two levels the coarse value is taken at the
-        face's middle along it (on the line through the finer centre, so the two values
-        of the face are a distance ``delta_low + delta_high`` apart along its normal):
-        quadratic through the coarse cell and its two plasma neighbours of its size
-        along the face, linear where one is missing, the coarse value where both are
-        (patchwork's `patchwork.CellOperator` interpolates alike). ``None`` on
-        one level; else the faces (among the interior ones), whether their ``low`` cell
-        is the coarse one, and the cells and weights, ``(m, 3)`` each.
+        face's middle (on the line through the finer centre, so the two values of the
+        face are a distance ``delta_low + delta_high`` apart along its normal). Along
+        each direction of the face: quadratic through the coarse cell and its two
+        plasma neighbours of its size, linear where one is missing, the coarse value
+        where both are; in 3D the coarse value plus the corrections along both
+        directions (patchwork's `patchwork.CellOperator` interpolates alike). In
+        1D the face is a point and the value the coarse cell's. ``None`` on one level;
+        else the faces (among the interior ones), whether their ``low`` cell is the
+        coarse one, and the cells and weights, ``(m, 1 + 2 k)`` each for ``k``
+        directions.
         """
         if faces.coarse_side is None:
             return None
@@ -385,31 +410,33 @@ class Fluid2D:
             return None
         low_coarse = side[chosen] == 0
         coarse = np.where(low_coarse, self._low[chosen], self._high[chosen])
-        delta = faces.coarse_offset[inner][chosen]
+        offsets = faces.coarse_offset[inner][chosen]
         on_grid = faces.coarse_neighbours[inner][chosen]
-        neighbours = np.where(on_grid >= 0, index[np.maximum(on_grid, 0)], -1)
-        has_below, has_above = neighbours[:, 0] >= 0, neighbours[:, 1] >= 0
-        both = has_below & has_above
-        only_below = has_below & ~has_above
-        only_above = has_above & ~has_below
-        weights = np.zeros((chosen.size, 3))
-        weights[:, 0] = 1.0
-        weights[both, 0] = 1.0 - delta[both] ** 2
-        weights[both, 1] = 0.5 * delta[both] * (delta[both] - 1.0)
-        weights[both, 2] = 0.5 * delta[both] * (delta[both] + 1.0)
-        weights[only_below, 0] = 1.0 + delta[only_below]
-        weights[only_below, 1] = -delta[only_below]
-        weights[only_above, 0] = 1.0 - delta[only_above]
-        weights[only_above, 2] = delta[only_above]
-        cells = np.stack(
-            [
-                coarse,
+        columns, weights = [coarse], [np.ones(chosen.size)]
+        for k in range(offsets.shape[1]):
+            delta = offsets[:, k]
+            found = on_grid[:, k]
+            neighbours = np.where(found >= 0, index[np.maximum(found, 0)], -1)
+            has_below, has_above = neighbours[:, 0] >= 0, neighbours[:, 1] >= 0
+            both = has_below & has_above
+            only_below = has_below & ~has_above
+            only_above = has_above & ~has_below
+            centre = np.ones(chosen.size)
+            below, above = np.zeros(chosen.size), np.zeros(chosen.size)
+            centre[both] = 1.0 - delta[both] ** 2
+            below[both] = 0.5 * delta[both] * (delta[both] - 1.0)
+            above[both] = 0.5 * delta[both] * (delta[both] + 1.0)
+            centre[only_below] = 1.0 + delta[only_below]
+            below[only_below] = -delta[only_below]
+            centre[only_above] = 1.0 - delta[only_above]
+            above[only_above] = delta[only_above]
+            weights[0] = weights[0] + (centre - 1.0)
+            columns += [
                 np.where(has_below, neighbours[:, 0], coarse),
                 np.where(has_above, neighbours[:, 1], coarse),
-            ],
-            axis=1,
-        )
-        return chosen, low_coarse, cells, weights
+            ]
+            weights += [below, above]
+        return chosen, low_coarse, np.stack(columns, axis=1), np.stack(weights, axis=1)
 
     # --- geometry ------------------------------------------------------------------
 
@@ -458,7 +485,7 @@ class Fluid2D:
         n = self.size
         # the weights of the cell gradients: the areas of a cell's faces per axis
         self._gradient_weight = []
-        for axis in (0, 1):
+        for axis in range(self.ndim):
             along = np.where(self._axis == axis, self._area, 0.0)
             total = np.bincount(self._low, along, n) + np.bincount(self._high, along, n)
             self._gradient_weight.append(
@@ -508,7 +535,7 @@ class Fluid2D:
 
     def __init__(
         self,
-        grid: CellGrid | PatchGrid,
+        grid: CellGrid | PatchGrid | AMRHierarchy,
         species: Sequence[FluidSpecies],
         reactions: Sequence[Reaction] = (),
         *,
@@ -519,7 +546,7 @@ class Fluid2D:
         potential: Closure = "quasineutral",
         ions: IonModel | None = None,
         heating: CellField = 0.0,
-        electron_force: tuple[CellField, CellField] | None = None,
+        electron_force: Sequence[CellField] | None = None,
         sources: Mapping[str, CellField] | None = None,
         momentum_transfer: Sequence[str] = (),
         ion_mean_free_path: float | Mapping[str, float] | None = None,
@@ -536,9 +563,9 @@ class Fluid2D:
         sources = to_array(sources, "m^-3 s^-1", "sources")
         heating = to_array(heating, "W/m^3", "heating")
         if electron_force is not None:
-            electron_force = (
-                to_array(electron_force[0], "N", "electron_force"),
-                to_array(electron_force[1], "N", "electron_force"),
+            electron_force = tuple(
+                to_array(component, "N", "electron_force")
+                for component in electron_force
             )
         if potential not in ("quasineutral", "poisson"):
             raise ValueError(f"unknown potential closure {potential!r}")
@@ -549,7 +576,15 @@ class Fluid2D:
         flagged = any(s.momentum for s in species)
         if potential == "poisson" and (ions == "momentum" or flagged):
             raise ValueError("ions with inertia need the quasi-neutral closure")
-        self.grid = grid
+        from carafe.spatial.patches import PatchGrid
+
+        if not isinstance(grid, CellGrid | PatchGrid):
+            grid = PatchGrid(grid)  # a patchwork hierarchy
+        self.grid: CellGrid | PatchGrid = grid
+        #: The number of axes: of velocity and force components.
+        self.ndim = len(self.grid.coordinate_names)
+        if electron_force is not None and len(electron_force) != self.ndim:
+            raise ValueError(f"electron_force needs {self.ndim} components")
         self.species = tuple(species)
         self.reactions = tuple(reactions)
         self.gas_temperature = float(gas_temperature)
@@ -594,6 +629,7 @@ class Fluid2D:
             raise ValueError("a quasi-neutral plasma needs a positive ion")
 
         # the plasma cells and their faces
+        grid = self.grid
         if region is None:
             mask = np.ones(grid.shape, dtype=bool)
         elif isinstance(region, PlasmaRegion):
@@ -605,8 +641,8 @@ class Fluid2D:
         self.plasma = mask
         self.cells = np.flatnonzero(mask.ravel())
         self.size = self.cells.size
-        self._faces(grid)
-        self.volumes = grid.cell_volumes.ravel()[self.cells]
+        self._faces(self.grid)
+        self.volumes = self.grid.cell_volumes.ravel()[self.cells]
 
         # the unknowns per cell: log densities, ion velocities, log w, phi
         self._carried = [
@@ -621,10 +657,10 @@ class Fluid2D:
         ]
         self._energy = electron_temperature is None
         columns = len(self._carried)
-        self._velocity_columns = {}
+        self._velocity_columns: dict[str, tuple[int, ...]] = {}
         for name in self._inertial:
-            self._velocity_columns[name] = (columns, columns + 1)
-            columns += 2
+            self._velocity_columns[name] = tuple(range(columns, columns + self.ndim))
+            columns += self.ndim
         self._energy_column = columns
         self._nvar = columns + int(self._energy) + 1
         self._is_log = np.zeros(self._nvar, dtype=bool)
@@ -636,10 +672,10 @@ class Fluid2D:
             name: self._on_cells(value) for name, value in (sources or {}).items()
         }
         self.heating: np.ndarray = self._on_cells(heating)
-        self.electron_force: tuple[np.ndarray, np.ndarray] = (
-            (np.zeros(self.size), np.zeros(self.size))
+        self.electron_force: tuple[np.ndarray, ...] = (
+            tuple(np.zeros(self.size) for _ in range(self.ndim))
             if electron_force is None
-            else (self._on_cells(electron_force[0]), self._on_cells(electron_force[1]))
+            else tuple(self._on_cells(component) for component in electron_force)
         )
         self._colours = self._colouring()
         self._rate_cache: dict[bytes, list[np.ndarray]] = {}
@@ -690,21 +726,21 @@ class Fluid2D:
         densities: Mapping[str, CellField],
         electron_temperature: CellField = 3.0,
         potential: CellField = 0.0,
-        velocities: Mapping[str, tuple[CellField, CellField]] | None = None,
+        velocities: Mapping[str, Sequence[CellField]] | None = None,
     ) -> np.ndarray:
         """The unknowns of fields (densities by name, ``T_e``, ``phi``, ion velocities).
 
         Fields are cell fields of the grid or arrays over the plasma cells; in the
         quasi-neutral closure the electron density follows from the ions'. The ions are
-        at rest unless ``velocities`` are given.
+        at rest unless ``velocities`` (one component per axis) are given.
         """
         u = np.zeros((self.size, self._nvar))
         for k, name in enumerate(self._carried):
             u[:, k] = np.log(np.maximum(self._on_cells(densities[name]), NE_FLOOR))
-        for name, (c0, c1) in self._velocity_columns.items():
+        for name, columns in self._velocity_columns.items():
             if velocities is not None and name in velocities:
-                u[:, c0] = self._on_cells(velocities[name][0])
-                u[:, c1] = self._on_cells(velocities[name][1])
+                for column, component in zip(columns, velocities[name], strict=True):
+                    u[:, column] = self._on_cells(component)
         if self._energy:
             ne = self._electrons(
                 {n: np.exp(u[:, k]) for k, n in enumerate(self._carried)}
@@ -719,8 +755,8 @@ class Fluid2D:
         densities = {name: np.exp(u[:, k]) for k, name in enumerate(self._carried)}
         densities["e"] = self._electrons(densities)
         velocities = {
-            name: (u[:, c0], u[:, c1])
-            for name, (c0, c1) in self._velocity_columns.items()
+            name: tuple(u[:, c] for c in columns)
+            for name, columns in self._velocity_columns.items()
         }
         if self._energy:
             w = np.exp(u[:, self._energy_column])
@@ -781,19 +817,27 @@ class Fluid2D:
         if path is None:
             return E / (mass * fluid.mobility)
         thermal = 8.0 * E * self.gas_temperature / (np.pi * mass)
-        return np.sqrt(thermal + velocity[0] ** 2 + velocity[1] ** 2) / path
+        return np.sqrt(thermal + sum(c**2 for c in velocity)) / path
 
-    def _gradient(self, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def _gradient(self, values: np.ndarray) -> tuple[np.ndarray, ...]:
         """The gradient on the cells: the area-weighted mean of their interior faces'."""
         low, high, n = self._low, self._high, self.size
         below, above = self._sides(values)
         face = (above - below) / self._distance * self._area
         result = []
-        for axis in (0, 1):
+        for axis in range(self.ndim):
             along = np.where(self._axis == axis, face, 0.0)
             total = np.bincount(low, along, n) + np.bincount(high, along, n)
             result.append(total * self._gradient_weight[axis])
-        return result[0], result[1]
+        return tuple(result)
+
+    @staticmethod
+    def _normal(axis: np.ndarray, components: Sequence[np.ndarray]) -> np.ndarray:
+        """The component of a vector along each face's ``axis``."""
+        result = np.zeros(axis.shape)
+        for k, component in enumerate(components):
+            result = np.where(axis == k, component, result)
+        return result
 
     def _ion_fluxes(self, fluid: FluidSpecies, n, velocity, te):
         """Rusanov fluxes of an ion's mass and momentum, and its Bohm outflow."""
@@ -802,8 +846,7 @@ class Fluid2D:
         nl, nh = self._sides(n, positive=True)
         sides = [self._sides(c) for c in velocity]
         vl, vh = [c[0] for c in sides], [c[1] for c in sides]
-        v_low = np.where(axis == 0, vl[0], vl[1])
-        v_high = np.where(axis == 0, vh[0], vh[1])
+        v_low, v_high = self._normal(axis, vl), self._normal(axis, vh)
         te_mean = 0.5 * np.add(*self._sides(te, positive=True))
         sound = E * (z * te_mean + self.gas_temperature) / mass
         speed = np.sqrt(v_low**2 + v_high**2 + sound)
@@ -815,8 +858,8 @@ class Fluid2D:
         ]
         wc = self._wall_cell
         bohm = np.sqrt(z * E * te[wc] / mass)
-        normal = self._wall_sign * np.where(
-            self._wall_axis == 0, velocity[0][wc], velocity[1][wc]
+        normal = self._wall_sign * self._normal(
+            self._wall_axis, [c[wc] for c in velocity]
         )
         out_speed = _smooth_max(normal, bohm, BOHM_SMOOTHING * bohm)
         out = n[wc] * out_speed
@@ -859,14 +902,12 @@ class Fluid2D:
     def _face_force(self) -> tuple[np.ndarray, np.ndarray]:
         """The electron force along the interior faces' axes and out through the walls."""
         components = self.electron_force
-        along = np.where(
-            self._axis == 0,
-            0.5 * np.add(*self._sides(components[0])),
-            0.5 * np.add(*self._sides(components[1])),
+        along = self._normal(
+            self._axis, [0.5 * np.add(*self._sides(c)) for c in components]
         )
         wc = self._wall_cell
-        out = self._wall_sign * np.where(
-            self._wall_axis == 0, components[0][wc], components[1][wc]
+        out = self._wall_sign * self._normal(
+            self._wall_axis, [c[wc] for c in components]
         )
         return along, out
 
@@ -1024,7 +1065,7 @@ class Fluid2D:
             balance[name] = term
         for k, name in enumerate(self._carried):
             res[:, k] = balance[name] / max(float(np.max(densities[name])), 1.0)
-        field = self._gradient(-phi) if self._inertial else (0.0, 0.0)
+        field = self._gradient(-phi) if self._inertial else ()
         for name in self._inertial:
             fluid = self._by_name[name]
             z, mass = fluid.species.charge, fluid.species.mass
@@ -1033,7 +1074,7 @@ class Fluid2D:
             pressure = self._gradient(n)
             (inner, outer) = momentum[name]
             scale = max(float(np.max(n)), 1.0) * max(
-                float(np.max(np.abs(v[0]))), float(np.max(np.abs(v[1]))), 1.0
+                max(float(np.max(np.abs(c))) for c in v), 1.0
             )
             for k, column in enumerate(self._velocity_columns[name]):
                 term = (
@@ -1142,7 +1183,7 @@ class Fluid2D:
         except RuntimeError:
             return None
 
-    @profile("carafe.Fluid2D.newton", tags=_PROFILE_TAGS)
+    @profile("carafe.Fluid.newton", tags=_PROFILE_TAGS)
     def _newton(self, unknowns, previous, dt, max_iterations: int | None = None):
         """Solve the (backward Euler or steady) equations; return the solution and success.
 
@@ -1206,7 +1247,7 @@ class Fluid2D:
                     raise RuntimeError("the time step fell below 1e-6 of the duration")
         return u
 
-    @profile("carafe.Fluid2D.steady_state", tags=_PROFILE_TAGS)
+    @profile("carafe.Fluid.steady_state", tags=_PROFILE_TAGS)
     @method(
         equations={
             "backward_euler": r"\frac{u^{n+1} - u^n}{\Delta t} = F(u^{n+1}), \qquad u = (\ln n_s,\ \mathbf v_i,\ \ln w,\ \phi)",
@@ -1227,7 +1268,7 @@ class Fluid2D:
         growth: float = 2.0,
         max_dt: float = 1.0,
         max_steps: int = 400,
-    ) -> Fluid2DState:
+    ) -> FluidState:
         """Return the steady state.
 
         Steps in pseudo-time from ``unknowns`` with a step growing from ``dt`` up to
@@ -1257,17 +1298,17 @@ class Fluid2D:
 
     def state(
         self, unknowns: np.ndarray, time: float = 0.0, converged: bool = True
-    ) -> Fluid2DState:
-        """The `Fluid2DState` of a vector of unknowns."""
+    ) -> FluidState:
+        """The `FluidState` of a vector of unknowns."""
         densities, velocities, te, phi = self._unpack(unknowns)
         rates = self._reactions(densities, te)[0]
-        return Fluid2DState(
+        return FluidState(
             grid=self.grid,
             plasma=self.plasma,
             unknowns=np.array(unknowns, copy=True),
             densities={s.name: self.on_grid(densities[s.name]) for s in self.species},
             velocities={
-                name: (self.on_grid(v[0]), self.on_grid(v[1]))
+                name: tuple(self.on_grid(c) for c in v)
                 for name, v in velocities.items()
             },
             electron_temperature=self.on_grid(te),
@@ -1284,18 +1325,15 @@ class Fluid2D:
     ) -> None:
         """Heat the electrons with a field's ``1/2 Re(J E*)`` and push them with its force.
 
-        ``solution`` is on the same grid (an `InductiveField2D` of this grid,
+        ``solution`` is on the same 2D grid (an `InductiveField2D` of this grid,
         scaled to its coil current); ``lorentz`` scales the force (``False``: none).
         """
-        if solution.grid.size != self.grid.size:
+        if solution.grid.size != self.grid.size or self.ndim != 2:
             raise ValueError("the field and the fluid must be on the same grid")
         self.heating = self._on_cells(np.asarray(solution.power_density))
         factor = float(lorentz)
         force = solution.lorentz_force
-        self.electron_force = (
-            factor * self._on_cells(force[0]),
-            factor * self._on_cells(force[1]),
-        )
+        self.electron_force = tuple(factor * self._on_cells(c) for c in force)
 
     def set_gas(
         self,
@@ -1318,13 +1356,13 @@ class Fluid2D:
             self.gas_temperature = float(temperature)
         self._rate_cache.clear()  # the gas temperature enters the coefficients
 
-    def collision_frequency(self, state: Fluid2DState) -> np.ndarray:
+    def collision_frequency(self, state: FluidState) -> np.ndarray:
         """The electrons' momentum-transfer frequency ``nu`` [1/s], zero outside."""
         densities, _, te, _ = self._unpack(state.unknowns)
         return self.on_grid(self._collision_frequency(densities, te))
 
     def plasma_profile(
-        self, state: Fluid2DState, *, viscous: bool = False
+        self, state: FluidState, *, viscous: bool = False
     ) -> PlasmaProfile:
         """The plasma of ``state`` for the field: ``n_e``, ``nu`` and (``viscous``) ``T_e``."""
         from carafe.spatial.coupling import PlasmaProfile
@@ -1337,12 +1375,12 @@ class Fluid2D:
 
     # --- balances ----------------------------------------------------------------------
 
-    def _terms(self, state: Fluid2DState):
+    def _terms(self, state: FluidState):
         densities, velocities, te, phi = self._unpack(state.unknowns)
         transport = self._transport(densities, velocities, te, phi)
         return densities, te, transport, self._reactions(densities, te)
 
-    def balance(self, state: Fluid2DState) -> dict[str, float]:
+    def balance(self, state: FluidState) -> dict[str, float]:
         """The volume source minus the outflow through the walls of every species [1/s].
 
         Per metre along ``z`` in a cut; zero at a steady state, and the rate of change
@@ -1357,7 +1395,7 @@ class Fluid2D:
             for s in self.species
         }
 
-    def energy_balance(self, state: Fluid2DState) -> dict[str, float]:
+    def energy_balance(self, state: FluidState) -> dict[str, float]:
         """The terms of the electron energy balance, integrated over the plasma [W].
 
         ``heating`` (the RF power), ``field`` (the work of the field, ``-Gamma_e . E``,
@@ -1378,7 +1416,7 @@ class Fluid2D:
             "walls": -E * float(np.sum(walls["energy"] * self._wall_area)),
         }
 
-    def wall_fluxes(self, state: Fluid2DState) -> dict[str, np.ndarray]:
+    def wall_fluxes(self, state: FluidState) -> dict[str, np.ndarray]:
         """The flux of every species out through each wall face [m^-2 s^-1].
 
         Over the faces of `wall_faces`; ``"energy"`` the electrons' energy flux

@@ -22,6 +22,22 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   grids the results are the former ones to round-off; in 2D they differ by the former
   splitting error of the diffusion (first order in the step). `GasCoupledDriftFluid`,
   `sputter_wind_gas` and the examples follow.
+- `Fluid2D` and `Fluid2DState` are now `Fluid` and `FluidState`, and run on 1D, 2D and 3D
+  patchwork hierarchies, refined or not (a `PatchGrid`, or the hierarchy itself), besides
+  the tensor `CellGrid` (r–z stays 2D). In ``d`` dimensions an ion with inertia has ``d``
+  velocity components and `electron_force` ``d`` components. On a face between levels in
+  3D the coarse value is the coarse cell's plus the quadratic corrections along both
+  directions of the face. Verified in 3D: a state uniform along a periodic z is the 2D one
+  to round-off, a slab uniform in y and z (and a 1D hierarchy) is `Fluid1D` to 1e-10,
+  particles and energy over a step on three levels to round-off, ambipolar diffusion in a
+  box against its fundamental mode at first order (2.2 % on 8³ cells, 1.2 % on 16³), and a
+  blob on 8³ cells with one level of patches has the peak of 16³ to 2e-5.
+- `PatchGrid` takes hierarchies of one to three dimensions: `refined` and `from_edges` take
+  one interval or array of edges per axis, `refine(*centres, level)`, `locate(*point)`,
+  `centres` and `ndim`; its boundaries default to the hierarchy's periodic axes and
+  `"dirichlet"`. The curl-curl operator (2D) is assembled when first used.
+  `TransportFaces.coarse_neighbours` and `coarse_offset` have one column per direction of
+  the face, `(m, k, 2)` and `(m, k)`.
 - `MHD2D` fills the fine halos of the vector potential by quadratic interpolation from the
   level below (`exchange_halos(..., interpolation="quadratic")`, patchwork): the resistive
   decay across a coarse–fine edge converges at second order (mean error of B_y 3.5e-3 and

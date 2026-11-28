@@ -22,7 +22,7 @@ model of the coil's coupling, giving the coil current and the RF power transfer 
 windings, conductors and a prescribed plasma in a 2D cut or in r–z, with cold or viscous
 electrons, `DriverCoupling`, that field with a power-dependent plasma, and
 `InductiveField3D`, the field in 3D on the edges of a Cartesian grid.
-`Fluid2D`, the driver plasma as a multi-species fluid heated by that field.
+`Fluid`, the driver plasma as a multi-species fluid heated by that field.
 
 `HallThruster1D` is the 1D axial model of a Hall thruster: neutrals, ions with
 momentum and quasineutral electrons with an anomalous collision frequency and an
@@ -78,7 +78,7 @@ from carafe.spatial import (
     CellGrid,
     Conductor,
     DriverCoupling,
-    Fluid2D,
+    Fluid,
     InductiveField2D,
     InductiveField3D,
     InductiveSolution,
@@ -104,7 +104,7 @@ __all__ = [
     "DriverCoupling",
     "DriverState",
     "Fluid1D",
-    "Fluid2D",
+    "Fluid",
     "FluidSpecies",
     "FluidState",
     "GasCoupledDriftFluid",

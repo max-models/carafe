@@ -71,15 +71,16 @@ Global (0D) and 1D fluid models of low-temperature plasmas.
   (cold) time-dependent; the absorbed power, the coil current for a
   given power and the RF power transfer efficiency. `DriverCoupling`
   closes the loop with a power-dependent plasma (a global model’s or
-  `Fluid2D`’s) at a set absorbed or generator power. Shapes come from
+  `Fluid`’s) at a set absorbed or generator power. Shapes come from
   simgeometry (`pip install "plasma-carafe[spatial]"`, which also
   installs [patchwork](https://github.com/max-models/patchwork), on PyPI
   as `patchwork-amr`). On a tensor grid stretched toward the far
   boundary, or on refined patches (`PatchGrid`): a coarse base out to
   the far boundary and fine patches only over the coil and the skin
   layer.
-- **The driver plasma in 2D** (`Fluid2D`, `carafe.spatial`): a
-  multi-species fluid on the field’s cells, in r–z or in a cut: ion
+- **The plasma fluid** (`Fluid`, `carafe.spatial`): a multi-species
+  fluid on the field’s cells, in r–z or in a cut, or on 1D–3D patchwork
+  hierarchies: ion
   continuity and momentum (inertia, drag on the gas), drift-diffusion
   electrons with their energy, a quasi-neutral potential with sheath
   walls (or Poisson’s equation, which on a slab is `Fluid1D`), heated by
@@ -96,7 +97,7 @@ Global (0D) and 1D fluid models of low-temperature plasmas.
   heating), collisions with the ions (charge exchange) and kinetic
   walls: atoms recombining with a probability, ions coming back as gas,
   a gas inlet and a grid of some transparency. `couple_neutrals`
-  iterates it with `Fluid2D` to a common steady state, so the gas thins
+  iterates it with `Fluid` to a common steady state, so the gas thins
   and heats where the plasma is.
 - **A 0D RF driver** (`RFDriver`, `carafe.driver`): the global model of
   the driver plasma coupled to a transformer model of the coil, giving

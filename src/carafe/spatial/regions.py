@@ -2,7 +2,7 @@
 
 A `PlasmaRegion` is where the plasma is (the driver and the expansion region,
 say): the union of its shapes minus the excluded ones. The spatial models set the plasma
-to zero outside it; a fluid model (``Fluid2D``) will take its cells as unknowns and its
+to zero outside it; a fluid model (``Fluid``) will take its cells as unknowns and its
 edges as walls. Shapes are anything with ``contains_points`` (simgeometry shapes), as
 everywhere in `carafe.spatial`.
 """

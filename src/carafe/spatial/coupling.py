@@ -23,7 +23,7 @@ and momentum-transfer frequency on a fixed spatial shape. With it the 0D plasma 
 the real 2D (or r–z) field instead of the transformer model, which the returned
 `carafe.driver.DriverState` still gives for comparison.
 
-`fluid_plasma` makes the plasma model of a `carafe.spatial.fluid.Fluid2D`
+`fluid_plasma` makes the plasma model of a `carafe.spatial.fluid.Fluid`
 instead: at a given absorbed power, the field of the fluid's plasma heats the fluid
 (``1/2 Re(J E*)``) and pushes its electrons (the RF Lorentz force), and the two are
 iterated to a fixed point, so the plasma's shape comes out of the model.
@@ -42,7 +42,7 @@ from plasmacoll.units import convert_units, to_unit, unit_field, unit_metadata
 
 from carafe.driver import DriverState, RFDriver
 from carafe.global_model import GlobalState
-from carafe.spatial.fluid import Fluid2D, Fluid2DState
+from carafe.spatial.fluid import Fluid, FluidState
 from carafe.spatial.grid import CellField
 from carafe.spatial.inductive import InductiveField2D, InductiveSolution
 
@@ -295,7 +295,7 @@ class FluidPlasma:
         history: The largest relative change of ``n_e`` after each pass.
     """
 
-    state: Fluid2DState
+    state: FluidState
     solution: InductiveSolution
     passes: int
     converged: bool
@@ -304,7 +304,7 @@ class FluidPlasma:
 
 @method(
     equations={
-        "pass": r"a = \text{field}(n_e, \nu, [T_e]) \text{ scaled to } P, \qquad \text{Fluid2D steady state with } p_\mathrm{RF} = \tfrac12\mathrm{Re}(J E^*),\ \mathbf F = \text{lorentz}\cdot\mathbf F_L",
+        "pass": r"a = \text{field}(n_e, \nu, [T_e]) \text{ scaled to } P, \qquad \text{Fluid steady state with } p_\mathrm{RF} = \tfrac12\mathrm{Re}(J E^*),\ \mathbf F = \text{lorentz}\cdot\mathbf F_L",
         "stop": r"\frac{\max|\Delta n_e|}{\max n_e} < \text{tolerance} \ (10^{-3}), \quad \text{at most 40 passes}",
     },
     assumptions=(
@@ -313,9 +313,9 @@ class FluidPlasma:
     ),
 )
 def fluid_plasma(
-    fluid: Fluid2D,
+    fluid: Fluid,
     field: Callable[[PlasmaProfile], InductiveField2D],
-    guess: Fluid2DState | np.ndarray,
+    guess: FluidState | np.ndarray,
     *,
     lorentz: bool | float = True,
     viscous: bool = False,
@@ -324,7 +324,7 @@ def fluid_plasma(
     relaxation: float = 1.0,
     ramp: int = 1,
 ) -> Callable[[float], tuple[PlasmaProfile, FluidPlasma]]:
-    """The plasma model of a `Fluid2D` in its field, for `DriverCoupling`.
+    """The plasma model of a `Fluid` in its field, for `DriverCoupling`.
 
     At an absorbed power ``P``: the field of the fluid's plasma (``field(profile)``, on
     the fluid's grid) scaled to ``P``, the fluid's steady state heated by its
@@ -340,8 +340,8 @@ def fluid_plasma(
         raise ValueError("relaxation must be in (0, 1]")
     if ramp < 1:
         raise ValueError("ramp must be at least one pass")
-    start = guess if isinstance(guess, Fluid2DState) else fluid.state(guess)
-    last: list[Fluid2DState] = [start]
+    start = guess if isinstance(guess, FluidState) else fluid.state(guess)
+    last: list[FluidState] = [start]
     calls = [0]
 
     def plasma(power: float) -> tuple[PlasmaProfile, FluidPlasma]:

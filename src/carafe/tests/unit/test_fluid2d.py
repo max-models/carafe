@@ -21,7 +21,7 @@ from carafe.global_model import Chamber
 from carafe.spatial import (
     CellGrid,
     DriverCoupling,
-    Fluid2D,
+    Fluid,
     InductiveField2D,
     PatchGrid,
     Winding,
@@ -70,8 +70,8 @@ def hydrogen_species(driver: RFDriver) -> list[FluidSpecies]:
     return species
 
 
-def hydrogen_fluid(driver: RFDriver, grid, **settings) -> Fluid2D:
-    return Fluid2D(
+def hydrogen_fluid(driver: RFDriver, grid, **settings) -> Fluid:
+    return Fluid(
         grid,
         hydrogen_species(driver),
         driver.reactions,
@@ -83,7 +83,7 @@ def hydrogen_fluid(driver: RFDriver, grid, **settings) -> Fluid2D:
     )
 
 
-def hydrogen_guess(fluid: Fluid2D, density: float, te: float, shape):
+def hydrogen_guess(fluid: Fluid, density: float, te: float, shape):
     ions = {"H+": 0.25, "H2+": 0.5, "H3+": 0.25}
     return fluid.pack(
         {name: share * density * shape for name, share in ions.items()}, te, 5.0 * te
@@ -100,7 +100,7 @@ def test_a_slab_with_poissons_equation_is_fluid1d() -> None:
     one = Fluid1D(species, [IONIZATION], 0.05, 60, **settings)
     guess = 1e15 * np.sin(np.pi * one.x / 0.05) + 1e12
     reference = one.steady_state(one.pack({"e": guess, "Ar+": guess}, 3.0, 0.0))
-    two = Fluid2D(
+    two = Fluid(
         slab_grid(0.05, 60), species, [IONIZATION], potential="poisson", **settings
     )
     column = guess[:, None]
@@ -139,7 +139,7 @@ def test_a_time_step_conserves_particles_and_energy(driver, closure) -> None:
     else:
         grid = CellGrid(np.linspace(0, 0.01, 7), np.linspace(0, 0.008, 5))
         species = [FluidSpecies(ELECTRON, 30.0), FluidSpecies(ARGON_ION, 0.1)]
-        fluid = Fluid2D(
+        fluid = Fluid(
             grid,
             species,
             [IONIZATION],
@@ -204,7 +204,7 @@ def ambipolar_error(geometry: str, cells: int, grid_kind: str = "tensor") -> flo
     else:
         pytest.importorskip("patchwork")
         grid = PatchGrid.from_edges(*edges, **settings)
-    fluid = Fluid2D(
+    fluid = Fluid(
         grid,
         [FluidSpecies(ELECTRON, MU_E), FluidSpecies(H2_ION, MU_I)],
         ions="drift-diffusion",
@@ -251,7 +251,7 @@ def collisionless_slab(cells: int):
     length = 0.1
     u_b = np.sqrt(E * TE / H2_ION.mass)
     grid = slab_grid(length, cells)
-    fluid = Fluid2D(
+    fluid = Fluid(
         grid,
         [FluidSpecies(ELECTRON, 1e5), FluidSpecies(H2_ION, 1e9)],
         electron_temperature=TE,
@@ -443,28 +443,28 @@ def test_a_driver_reaches_a_steady_state(driver) -> None:
 def test_bad_models_are_refused() -> None:
     grid = slab_grid(0.01, 10)
     with pytest.raises(ValueError, match="electrons"):
-        Fluid2D(grid, [FluidSpecies(H2_ION, 1.0)])
+        Fluid(grid, [FluidSpecies(H2_ION, 1.0)])
     with pytest.raises(ValueError, match="positive ion"):
-        Fluid2D(grid, [FluidSpecies(ELECTRON, 1.0)])
+        Fluid(grid, [FluidSpecies(ELECTRON, 1.0)])
     with pytest.raises(ValueError, match="inertia"):
-        Fluid2D(
+        Fluid(
             grid,
             [FluidSpecies(ELECTRON, 1.0), FluidSpecies(H2_ION, 1.0)],
             potential="poisson",
             ions="momentum",
         )
     with pytest.raises(ValueError, match="unknown species"):
-        Fluid2D(
+        Fluid(
             grid, [FluidSpecies(ELECTRON, 1.0), FluidSpecies(H2_ION, 1.0)], [IONIZATION]
         )
     with pytest.raises(ValueError, match="no cell"):
-        Fluid2D(
+        Fluid(
             grid,
             [FluidSpecies(ELECTRON, 1.0), FluidSpecies(H2_ION, 1.0)],
             region=np.zeros(grid.shape, bool),
         )
     with pytest.raises(ValueError, match="mean free path"):
-        Fluid2D(
+        Fluid(
             grid,
             [FluidSpecies(ELECTRON, 1.0), FluidSpecies(H2_ION, 1.0)],
             ion_mean_free_path=0.0,

@@ -55,9 +55,9 @@ shows how they fit together.
 
 <MethodCard name="carafe.fluid1d.Fluid1D" headingLevel={3} />
 
-5. **[Fluid 2D](/carafe/numerics/spatial-fluid/)** on the cells of a
+5. **[Plasma fluid](/carafe/numerics/spatial-fluid/)** on the cells of a
    **[cell grid](/carafe/numerics/spatial-grid/)** (a cut or r–z, tensor or refined
-   patches): inertial ions with Rusanov fluxes, quasi-neutral with sheath walls or with
+   patches) or of 1D–3D patches: inertial ions with Rusanov fluxes, quasi-neutral with sheath walls or with
    Poisson's equation, heated and pushed by the RF field.
 6. **[Inductive field 2D](/carafe/numerics/spatial-inductive/):** the magnetoquasistatic
    field of the coil and a cold or viscous electron plasma, time-harmonic or stepped in time;
@@ -98,10 +98,10 @@ along $\mathbf E\times\mathbf B$; gradient lengths $L = f/f'$ are signed.
 ## Not in the models
 
 - No Boltzmann-electron closure: the electrons are always a drift-diffusion fluid;
-  quasi-neutrality only in `Fluid2D`.
+  quasi-neutrality only in `Fluid`.
 - `GlobalModel`: a uniform plasma with Maxwellian electrons; the edge-to-centre ratio is an
   input; per-ion and per-charge wall energies mix for $Z > 1$.
-- `Fluid1D`: constant transport coefficients, no gas or ion energy equation. `Fluid2D`: ions at
+- `Fluid1D`: constant transport coefficients, no gas or ion energy equation. `Fluid`: ions at
   $T_g$, a fixed gas unless coupled, no volume sources with an electron energy.
 - The inductive field: no displacement current, no in-plane drift force in the momentum
   balance, no viscous time stepper; the 0D driver has no stochastic heating, shields or
@@ -120,7 +120,7 @@ along $\mathbf E\times\mathbf B$; gradient lengths $L = f/f'$ are signed.
 Besides the checks of the cards, the tests compare the global model's balances with closed
 forms (Te from the particle balance, negative ions, wall recombination), the neutralizer's
 fractions with plasmacoll's, the transformer model with the Bessel column it is the thin-skin
-limit of, `Fluid2D` on a slab with `Fluid1D` to round-off and with ambipolar and
+limit of, `Fluid` on a slab with `Fluid1D` to round-off and with ambipolar and
 collisionless closed forms, the coupled fluid column with the global model, the 2D field with
 line currents, loops, solenoids and conducting columns, the 3D field with its 2D limit and
 cut cells with planes and tubes, the neutral gas with its 0D limit, the drift fluid's growth
