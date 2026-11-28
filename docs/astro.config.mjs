@@ -33,6 +33,7 @@ export default defineDocs({
 			'carafe.spatial.coupling': 'Field and plasma',
 			'carafe.spatial.neutrals': 'Neutral gas 2D',
 			'carafe.driftfluid2d': 'Drift fluid 2D',
+			'carafe.driftfluid3d': 'Drift fluid 3D',
 			'carafe.dispersion': 'Local dispersion',
 			'carafe.dispersion.eigenmodes': 'Nonlocal eigenmodes',
 			'carafe.gasdynamics': 'Gas dynamics',

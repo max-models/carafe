@@ -83,6 +83,22 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `DriftFluid3D` (`carafe.driftfluid3d`): the drift fluid of `DriftFluid2D` in a 3D box,
+  `x` axial, `y` azimuthal and periodic, `z` radial (closed walls or periodic), in a field
+  of any direction `B(x, z)` (`arch_field`, the vacuum arch of a magnetron; `radial_field`,
+  the 2D model's `B_z(x)`). The electrons have the full mobility tensor of a tilted field
+  (`mobility_tensor`: parallel, Pedersen and Hall parts) in the fluxes and in the implicit
+  permittivity of the Poisson solve, whose transverse face gradients are the averaged
+  central differences of the 2D Hall terms; uniform cells and scipy.sparse operators built
+  per axis. With the field along a uniform periodic or closed `z` it reproduces
+  `DriftFluid2D` step by step to round-off (3e-15 in a spoke-like case with the energy
+  equation), and with the axes turned about `x` as well; a blob drifts at `E x B / B^2` in a
+  field tilted by 30 degrees, one Euler stage satisfies the discrete Poisson equation, and
+  the closed walls conserve the particles. The sputtered metal and the linear modes of the
+  2D model are not in it yet, and the explicit electron pressure term limits the step by
+  the parallel diffusion where the field crosses the cells. `DriftFluid2D` shares its
+  collision frequency, energy loss, linear solve and Euler stage with it
+  (`_DriftFluidCore`).
 - `MHD3D`: ideal and resistive MHD on 3D patchwork hierarchies (`carafe.mhd3d`), with a
   uniform gravity, periodic or outflow faces and refined patches. The vector potential
   lives on the cell edges (patchwork's edge-centered patch fields), so div B is zero per

@@ -29,6 +29,11 @@ momentum and quasineutral electrons with an anomalous collision frequency and an
 energy equation with wall losses, the discharge current from the voltage
 (`carafe.hall`).
 
+`DriftFluid2D` is the axial-azimuthal plane of a magnetron discharge, a drift fluid with
+Hall-tensor electrons, inertial ions, the gas and Poisson's equation, in which spokes grow
+(`carafe.driftfluid2d`); `DriftFluid3D` adds the radial direction and a field of any
+direction, such as the magnetron's arch (`carafe.driftfluid3d`).
+
 `MHD2D` is ideal and resistive MHD in the plane (three velocity and field components) on the patches
 of a patchwork hierarchy, the in-plane field from a nodal vector potential so that its
 divergence is zero to round-off, refined patches included (`carafe.mhd`). `MHD3D` is the same
@@ -49,6 +54,7 @@ from carafe.driftfluid2d import (
     SpokeReport,
     spoke_report,
 )
+from carafe.driftfluid3d import DriftFluid3D, DriftFluid3DState
 from carafe.driver import Coil, DriverState, RFDriver
 from carafe.fluid1d import (
     Boundary,
@@ -101,6 +107,8 @@ __all__ = [
     "Cusp",
     "DriftFluid2D",
     "DriftFluid2DState",
+    "DriftFluid3D",
+    "DriftFluid3DState",
     "DriverCoupling",
     "DriverState",
     "Fluid1D",
