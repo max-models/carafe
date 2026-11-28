@@ -346,10 +346,10 @@ def test_gas_dynamics_closures():
     assert inflow.temperature == pytest.approx(0.025 / KELVIN_IN_EV)
     source = gd.VolumeSource("metal", "1e14 cm^-3 s^-1", "0.5 eV", ["1 km/s", "0 m/s"])
     assert source.rate == pytest.approx(1e20)
-    assert source.velocity == pytest.approx((1e3, 0.0))
+    assert source.velocity == pytest.approx((1e3, 0.0, 0.0))
     exchange = gd.IonExchange("gas", "1 kHz", ion_velocity=[1e3, 0.0] * u.m / u.s)
     assert exchange.frequency == pytest.approx(1e3)
-    assert exchange.ion_velocity == pytest.approx((1e3, 0.0))
+    assert exchange.ion_velocity == pytest.approx((1e3, 0.0, 0.0))
     velocity = (np.ones(3), 0.0)
     assert gd.IonExchange("gas", 1.0, velocity).ion_velocity[0] is velocity[0]
     relaxation = gd.ThermalRelaxation("1e4 1/s", "0.03 eV")
@@ -368,11 +368,15 @@ def test_binary_diffusion_takes_arrays_and_quantities():
 
 
 def test_gas_dynamics_setup():
-    model = GasDynamics(
-        "5 cm", 8, width=1 * u.cm, metal_mass="47.867 u", diffusion="1 cm2/s"
+    model = GasDynamics.uniform(
+        "5 cm",
+        8,
+        width=1 * u.cm,
+        cells_y=2,
+        metal_mass="47.867 u",
+        diffusion="1 cm2/s",
     )
-    assert model.length == pytest.approx(0.05)
-    assert model.width == pytest.approx(0.01)
+    assert np.ravel(model.hierarchy.bounds) == pytest.approx([0.0, 0.05, 0.0, 0.01])
     assert model.diffusion == pytest.approx(1e-4)
     model.set_uniform("1 Pa", "300 K")
     uniform = model.state()
@@ -381,7 +385,7 @@ def test_gas_dynamics_setup():
     state = model.run("1 ns")
     assert state.time == pytest.approx(1e-9)
     with pytest.raises(ValueError, match="thermal_conductivity"):
-        GasDynamics(0.05, 8, thermal_conductivity="1 W")
+        GasDynamics.uniform(0.05, 8, thermal_conductivity="1 W")
 
 
 # -- the dispersion relations and the 2D drift fluid ---------------------------------

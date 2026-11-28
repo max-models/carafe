@@ -67,14 +67,14 @@ def diffusion(temperature: np.ndarray, pressure: np.ndarray) -> np.ndarray:
 def gas(flux: float, energy: float, cells: int = 80) -> GasDynamics:
     """The gas in front of a target that emits ``flux`` atoms/m^2/s of ``energy`` eV."""
     mean_speed = np.sqrt(8.0 * BOLTZMANN * TEMPERATURE / (np.pi * ARGON_MASS))
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         LENGTH,
         cells,
         diffusion=diffusion,
         thermal_conductivity=0.02,  # PLACEHOLDER: argon at 300 K, to check
         boundaries={
-            "left": Boundary.wall(TEMPERATURE, metal_flux=flux, metal_energy=energy),
-            "right": Boundary.inflow(PRESSURE, TEMPERATURE),
+            "x_lower": Boundary.wall(TEMPERATURE, metal_flux=flux, metal_energy=energy),
+            "x_upper": Boundary.inflow(PRESSURE, TEMPERATURE),
         },
     )
     # the side walls of a 1 cm channel, free-molecular exchange (PLACEHOLDER closure)
@@ -99,15 +99,15 @@ for current, flux in zip(CURRENTS, fluxes, strict=True):
     model = gas(flux, energy=0.05)
     model.run(3.0e-4)
     state = model.state()
-    argon = state.gas_number[:, 0] / FILL_DENSITY
+    argon = state.gas_number / FILL_DENSITY
     profiles.append(argon)
     rows.append(
-        (current, flux, argon.mean(), argon[0], state.temperature[0, 0], state.u[-1, 0])
+        (current, flux, argon.mean(), argon[0], state.temperature[0], state.u[-1])
     )
 profile = xr.DataArray(
     np.array(profiles),
     dims=("current", "x"),
-    coords={"current": [f"{c:g} A" for c in CURRENTS], "x": model.x * 1e3},
+    coords={"current": [f"{c:g} A" for c in CURRENTS], "x": state.x * 1e3},
     attrs={"long_name": "argon density over the filling density"},
 )
 profile.x.attrs.update(long_name="distance from the target", units="mm")
@@ -122,8 +122,8 @@ for current, flux in list(zip(CURRENTS, fluxes, strict=True))[:3:2]:
         (
             current,
             state.gas_number.mean() / FILL_DENSITY,
-            state.temperature[0, 0],
-            state.u[-1, 0],
+            state.temperature[0],
+            state.u[-1],
         )
     )
 
@@ -146,7 +146,7 @@ for current, mean, temperature, velocity in hot:
 model = gas(fluxes[3], energy=0.05)
 model.run(3.0e-4)
 deficit = 1.0 - model.state().gas_number.mean() / FILL_DENSITY
-model.boundaries["left"].metal_flux = 0.0
+model.boundaries["x_lower"].metal_flux = 0.0
 step, stop = 5.0e-6, 4.0e-4
 times, mean_argon = [0.0], [1.0 - deficit]
 for k in range(1, int(round(stop / step)) + 1):

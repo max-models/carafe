@@ -28,16 +28,16 @@ def plasma(nx=12, ny=4, **options):
     )
 
 
-def gas(nx=12, ny=1, right=None, **options):
-    """Argon at the plasma's pressure, a wall at the target."""
-    model = GasDynamics(
+def gas(nx=12, ny=None, right=None, **options):
+    """Argon at the plasma's pressure, a wall at the target (1D, or 2D with ``ny``)."""
+    model = GasDynamics.uniform(
         GAP,
         nx,
         cells_y=ny,
-        width=PERIOD if ny > 1 else 1.0,
+        width=options.pop("width", PERIOD),
         boundaries={
-            "left": Boundary.wall(300.0),
-            "right": right or Boundary.wall(300.0),
+            "x_lower": Boundary.wall(300.0),
+            "x_upper": right or Boundary.wall(300.0),
         },
         **options,
     )
@@ -46,8 +46,10 @@ def gas(nx=12, ny=1, right=None, **options):
 
 
 def _outflow_left():
-    model = GasDynamics(
-        GAP, 12, boundaries={"left": Boundary.outflow(), "right": Boundary.outflow()}
+    model = GasDynamics.uniform(
+        GAP,
+        12,
+        boundaries={"x_lower": Boundary.outflow(), "x_upper": Boundary.outflow()},
     )
     model.set_uniform(PRESSURE, 300.0)
     return model
@@ -56,8 +58,14 @@ def _outflow_left():
 def test_grids_must_match():
     with pytest.raises(ValueError, match="length_x and nx"):
         GasCoupledDriftFluid(plasma(), gas(nx=10), window=1e-7)
-    with pytest.raises(ValueError, match="1 cell along y"):
+    with pytest.raises(ValueError, match="plasma's ny"):
         GasCoupledDriftFluid(plasma(ny=4), gas(ny=3), window=1e-7)
+    with pytest.raises(ValueError, match="length_y"):
+        GasCoupledDriftFluid(plasma(ny=4), gas(ny=4, width=0.5 * PERIOD), window=1e-7)
+    with pytest.raises(ValueError, match="uniform 1D or 2D"):
+        model = gas()
+        model.hierarchy.add_patch(1, ((0, 4),))
+        GasCoupledDriftFluid(plasma(), model, window=1e-7)
     with pytest.raises(ValueError, match="window"):
         GasCoupledDriftFluid(plasma(), gas(), window=0.0)
     with pytest.raises(ValueError, match="wall at the target"):

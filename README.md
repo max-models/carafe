@@ -43,8 +43,8 @@ Global (0D) and 1D fluid models of low-temperature plasmas.
   the current. Yields and geometry are placeholders, not data.
 - **The neutral gas of a magnetron** (`GasDynamics`,
   `carafe.gasdynamics`): argon and the sputtered metal as one
-  compressible gas in 1D or 2D (HLLC, species diffusion, heat
-  conduction), with the sputter wind, the return of neutralized ions,
+  compressible gas in 1D, 2D or 3D on patchwork’s adaptive mesh
+  (HLLC, species diffusion, heat conduction), with the sputter wind, the return of neutralized ions,
   ionization sinks, wall heat exchange and a refill reservoir as inputs
   a plasma model can update; the rarefaction that spokes depend on. The
   continuum limit, so Knudsen numbers near 1 need a kinetic check.

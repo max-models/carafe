@@ -80,7 +80,8 @@ shows how they fit together.
    profile (drift-fluid, inertial or gyro-averaged electrons) describe the gradient-drift
    instability behind the spokes.
 9. **[Gas dynamics](/carafe/numerics/gasdynamics/):** argon and the sputtered metal as
-   one compressible gas (MUSCL, HLLC, SSP-RK3), driven by the sputter wind; the
+   one compressible gas in 1D–3D on patchwork's adaptive mesh (MUSCL, HLLC, SSP-RK3,
+   refluxing; implicit diffusion on the leaf cells), driven by the sputter wind; the
    **[gas and drift fluid](/carafe/numerics/gas_coupling/)** are split on windows, the
    plasma's ionization and returned ions driving the gas and the gas setting the plasma's $N$.
 10. The **[transport budget](/carafe/numerics/transport/)** is a diagnostic of PIC

@@ -7,6 +7,21 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `GasDynamics` lives on a patchwork hierarchy: 1D, 2D or 3D, refined or not
+  (`GasDynamics(hierarchy, ...)`; `GasDynamics.uniform(length, cells, cells_y=, cells_z=,
+  periodic=)` builds the uniform grid). Three momentum components in any dimension, HLLC
+  along each axis, SSP-RK3 with refluxing at coarse–fine faces (the stages recorded with
+  `dt/6, dt/6, 2 dt/3`), and the diffusion and conduction implicit on the leaf cells with
+  `patchwork.CellOperator`, unsplit instead of axis by axis. The boundaries are keyed by the
+  faces of the domain (`"x_lower"`, `"x_upper"`, `"y_lower"`, ...; the periodic axes are
+  the hierarchy's, `Boundary.periodic` is gone); volume inputs are numbers, functions of
+  the cell centres or arrays of the base level, wall fluxes numbers, functions of the face
+  centres or arrays of the base level's faces. `state(level)` and `dataset(level)` give a
+  level (`GasState` has `coordinates`, `w` and the level's shape: `(nx,)` in 1D),
+  `regrid` refines, and the budget closes to round-off with refined patches. On uniform 1D
+  grids the results are the former ones to round-off; in 2D they differ by the former
+  splitting error of the diffusion (first order in the step). `GasCoupledDriftFluid`,
+  `sputter_wind_gas` and the examples follow.
 - `MHD2D` fills the fine halos of the vector potential by quadratic interpolation from the
   level below (`exchange_halos(..., interpolation="quadratic")`, patchwork): the resistive
   decay across a coarse–fine edge converges at second order (mean error of B_y 3.5e-3 and

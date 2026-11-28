@@ -12,8 +12,8 @@ every species, the electron energy and Poisson's equation, implicit, with
 boundaries that can be changed between steps.
 
 `GasDynamics` is the neutral gas of a sputtering magnetron, argon and the sputtered
-metal as one compressible gas in one or two dimensions (its boundaries and sources are in
-`carafe.gasdynamics`).
+metal as one compressible gas in one, two or three dimensions on a patchwork hierarchy
+(its boundaries and sources are in `carafe.gasdynamics`).
 
 `RFDriver` is a 0D RF driver: a global model of its plasma and a transformer
 model of the coil's coupling, giving the coil current and the RF power transfer efficiency

@@ -8,7 +8,6 @@ from plasmacoll import CrossSection
 from plasmacoll.constants import ELECTRON_MASS
 
 from carafe import ELECTRON, Chamber, GasDynamics, GlobalModel, Reaction, Species
-from carafe.gasdynamics import Boundary
 
 
 @pytest.fixture(autouse=True)
@@ -61,8 +60,7 @@ def test_enabling_the_tag_records_the_regions():
 @pytest.mark.parametrize("enable_tags", [[], ["carafe"]])
 def test_a_warning_from_a_region_points_at_the_caller(enable_tags):
     sp.setup(output=None, enable_tags=enable_tags)
-    periodic = Boundary.periodic()
-    model = GasDynamics(0.01, 8, boundaries={"left": periodic, "right": periodic})
+    model = GasDynamics.uniform(0.01, 8, periodic=(True,))
     model.set_uniform(1.0, 300.0)
     with pytest.warns(RuntimeWarning, match="max_time") as record:
         model.steady_state(max_time=0.0)
