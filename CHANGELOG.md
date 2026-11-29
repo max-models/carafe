@@ -7,6 +7,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `GasDynamics` is as fast as the former array code on uniform grids, or faster:
+  a compiled MUSCL–HLLC sweep (`gas_sweep`, Pyccel with a NumPy version; the
+  transverse axes merged into one call), the implicit diffusion and conduction on
+  operators kept from step to step (`patchwork.CellOperator.set_diffusion` and its
+  reused factorization, solved to 1e-10) with the conserved update from the operator's
+  face fluxes, so the totals stay exact whatever the solve's residual, and on a one-patch
+  grid the periodic halos filled in place. Per step, against the former code: 1D 200
+  cells 0.68 ms (0.74), with diffusion 2.3 ms (2.6); 2D 64 x 32 2.2 ms (3.5), 128 x 64
+  6.1 ms (17.0); 2D 64 x 32 with diffusion 8.3 ms (5.3: the unsplit implicit solve
+  against the former direction-split tridiagonal one). `benchmarks/gas_dynamics_step.py`
+  records them.
 - `GasDynamics` lives on a patchwork hierarchy: 1D, 2D or 3D, refined or not
   (`GasDynamics(hierarchy, ...)`; `GasDynamics.uniform(length, cells, cells_y=, cells_z=,
   periodic=)` builds the uniform grid). Three momentum components in any dimension, HLLC

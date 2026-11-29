@@ -1,0 +1,34 @@
+{
+ "results": [
+  {
+   "cells": "200",
+   "diffusion": false,
+   "ms_per_step": 0.6843717200035826,
+   "machine": "x86_64"
+  },
+  {
+   "cells": "200",
+   "diffusion": true,
+   "ms_per_step": 2.253178900000421,
+   "machine": "x86_64"
+  },
+  {
+   "cells": "64x32",
+   "diffusion": false,
+   "ms_per_step": 2.1679789399968286,
+   "machine": "x86_64"
+  },
+  {
+   "cells": "64x32",
+   "diffusion": true,
+   "ms_per_step": 8.463111519999984,
+   "machine": "x86_64"
+  },
+  {
+   "cells": "128x64",
+   "diffusion": false,
+   "ms_per_step": 6.095119800002067,
+   "machine": "x86_64"
+  }
+ ]
+}

@@ -126,6 +126,8 @@ from scope_profiler import profile, region
 
 from carafe._profiling import _PROFILE_TAGS
 from carafe.datasets import variable
+from carafe.kernels.gas_sweep import kernel as gas_sweep
+from carafe.kernels.mhd_sweep import LIMITER_CODES
 from carafe.limiters import LIMITERS
 
 if TYPE_CHECKING:
@@ -492,75 +494,6 @@ class GasState:
 # -- numerics ---------------------------------------------------------------------------
 
 
-def _hllc(left: np.ndarray, right: np.ndarray, gamma: float) -> np.ndarray:
-    """The HLLC flux in the first direction between two primitive states.
-
-    The states and the flux are ordered ``(gas, metal, u, v, w, p)``, ``u`` along the
-    face's normal: the flux is that of the mass of the gas, the mass of the metal, the
-    normal momentum, the two tangential momenta and the energy.
-    """
-    rg_l, rm_l, u_l, v_l, w_l, p_l = left
-    rg_r, rm_r, u_r, v_r, w_r, p_r = right
-    rho_l, rho_r = rg_l + rm_l, rg_r + rm_r
-    e_l = p_l / (gamma - 1.0) + 0.5 * rho_l * (u_l**2 + v_l**2 + w_l**2)
-    e_r = p_r / (gamma - 1.0) + 0.5 * rho_r * (u_r**2 + v_r**2 + w_r**2)
-    c_l, c_r = np.sqrt(gamma * p_l / rho_l), np.sqrt(gamma * p_r / rho_r)
-    s_l = np.minimum(u_l - c_l, u_r - c_r)
-    s_r = np.maximum(u_l + c_l, u_r + c_r)
-    flux_l = np.array(
-        [
-            rg_l * u_l,
-            rm_l * u_l,
-            rho_l * u_l**2 + p_l,
-            rho_l * u_l * v_l,
-            rho_l * u_l * w_l,
-            (e_l + p_l) * u_l,
-        ]
-    )
-    flux_r = np.array(
-        [
-            rg_r * u_r,
-            rm_r * u_r,
-            rho_r * u_r**2 + p_r,
-            rho_r * u_r * v_r,
-            rho_r * u_r * w_r,
-            (e_r + p_r) * u_r,
-        ]
-    )
-    a_l, a_r = rho_l * (s_l - u_l), rho_r * (s_r - u_r)
-    s_star = (p_r - p_l + a_l * u_l - a_r * u_r) / (a_l - a_r)
-
-    def star(rg, rm, rho, u, v, w, p, e, s):
-        factor = (s - u) / (s - s_star)
-        energy = (
-            rho * factor * (e / rho + (s_star - u) * (s_star + p / (rho * (s - u))))
-        )
-        return np.array(
-            [
-                rg * factor,
-                rm * factor,
-                rho * factor * s_star,
-                rho * factor * v,
-                rho * factor * w,
-                energy,
-            ]
-        )
-
-    cons_l = np.array([rg_l, rm_l, rho_l * u_l, rho_l * v_l, rho_l * w_l, e_l])
-    cons_r = np.array([rg_r, rm_r, rho_r * u_r, rho_r * v_r, rho_r * w_r, e_r])
-    star_l = flux_l + s_l * (
-        star(rg_l, rm_l, rho_l, u_l, v_l, w_l, p_l, e_l, s_l) - cons_l
-    )
-    star_r = flux_r + s_r * (
-        star(rg_r, rm_r, rho_r, u_r, v_r, w_r, p_r, e_r, s_r) - cons_r
-    )
-    return np.where(
-        s_l >= 0.0,
-        flux_l,
-        np.where(s_star >= 0.0, star_l, np.where(s_r > 0.0, star_r, flux_r)),
-    )
-
-
 def _rows(axis: int) -> list[int]:
     """The rows of a state with the momentum along ``axis`` first: normal, tangential."""
     others = [a for a in range(3) if a != axis]
@@ -759,7 +692,7 @@ class GasDynamics:
         #: same units as `totals`).
         self.budget = dict.fromkeys(QUANTITIES, 0.0)
         self._inputs: dict[tuple, Any] = {}
-        self._conduction: tuple[tuple, Any] | None = None
+        self._operators: dict[str, tuple[tuple, Any]] = {}
         self._mesh()
         self._ready = False
 
@@ -1047,8 +980,19 @@ class GasDynamics:
         """
         hierarchy = self.hierarchy
         h = HALO
-        for name in self.names.values():
-            hierarchy.exchange_halos(name)
+        if len(hierarchy.patches) == 1 and hierarchy.patches[0].is_local:
+            # one patch on this rank: its periodic images are its own cells
+            (patch,) = hierarchy.patches
+            for name in self.names.values():
+                field = np.asarray(patch.field(name).local_with_halos)
+                for axis, periodic in enumerate(hierarchy.periodic):
+                    if periodic:
+                        moved = np.moveaxis(field, axis, 0)
+                        moved[:h] = moved[-2 * h : -h]
+                        moved[-h:] = moved[h : 2 * h]
+        else:
+            for name in self.names.values():
+                hierarchy.exchange_halos(name)
         for patch in hierarchy.local_patches:
             shape = hierarchy.level_shape(patch.level)
             arrays = [
@@ -1259,21 +1203,22 @@ class GasDynamics:
             or np.any(cons[(slice(0, 2), *inner[1:])] < -1.0e-12 * cons[:2].max())
         ):
             raise FloatingPointError("negative pressure or density: reduce the step")
-        limit = LIMITERS[self.limiter]
+        code = LIMITER_CODES.index(self.limiter)
         fluxes = []
         shape = self.hierarchy.level_shape(patch.level)
         for axis in range(ndim):
             index = [slice(h, -h)] * ndim
             index[axis] = slice(None)
             rows = _rows(axis)
+            # the lines along the axis, the other axes merged: one kernel call
             lines = np.moveaxis(prim[(rows, *index)], 1 + axis, 1)
-            slope = limit(lines[:, 1:-1] - lines[:, :-2], lines[:, 2:] - lines[:, 1:-1])
-            cells = lines[:, 1:-1]
-            left = cells[:, :-1] + 0.5 * slope[:, :-1]
-            right = cells[:, 1:] - 0.5 * slope[:, 1:]
-            flux = np.empty_like(left)
-            flux[rows] = _hllc(left, right, self.gamma)
-            flux = np.moveaxis(flux, 1, 1 + axis)
+            across = lines.shape[2:]
+            q = np.ascontiguousarray(lines.reshape(6, lines.shape[1], -1))
+            normal_form = np.empty((6, q.shape[1] - 3, q.shape[2]))
+            gas_sweep(q, code, self.gamma, normal_form)
+            flux = np.empty_like(normal_form)
+            flux[rows] = normal_form
+            flux = np.moveaxis(flux.reshape(6, -1, *across), 1, 1 + axis)
             for side in (0, 1):
                 face = ("x", "y", "z")[axis] + ("_lower", "_upper")[side]
                 if face not in self.faces or self.boundaries[face].kind != "wall":
@@ -1480,6 +1425,47 @@ class GasDynamics:
         self._inflows[key] = found
         return found
 
+    def _operator(
+        self,
+        kind: str,
+        faces: dict[str, Any],
+        diffusion: np.ndarray,
+        reaction: np.ndarray,
+        options: dict[str, Any],
+    ) -> Any:
+        """The backward-Euler operator of the metal or the heat, kept from step to step.
+
+        Assembled once per mesh and kinds of boundaries; later steps change its
+        coefficients (`patchwork.CellOperator.set_diffusion`) and precondition the
+        solve with the last factorization (``reuse_factorization``).
+        """
+        from patchwork import CellOperator
+
+        key = (id(self.hierarchy), tuple(b.kind for b in self.boundaries.values()))
+        cached = self._operators.get(kind)
+        if cached is not None and cached[0] == key:
+            operator = cached[1]
+            operator.set_conditions(faces)
+            operator.set_diffusion(diffusion)
+            operator.set_reaction(reaction)
+            return operator
+        operator = CellOperator(
+            self.hierarchy,
+            diffusion=diffusion,
+            reaction=reaction,
+            faces=faces,
+            reuse_factorization=True,
+            rtol=1.0e-10,
+            **options,
+        )
+        self._operators[kind] = (key, operator)
+        return operator
+
+    @staticmethod
+    def _net_flux(operator: Any, solution: np.ndarray) -> np.ndarray:
+        """``lift - S u``: what the faces of each leaf cell bring in, per unit time."""
+        return np.real(operator.constant) - operator.stiffness @ solution
+
     @profile("carafe.GasDynamics.diffuse", tags=_PROFILE_TAGS)
     def _diffuse(self, dt: float) -> np.ndarray:
         """Diffusion of the metal and heat conduction over ``dt``; returns the input.
@@ -1491,7 +1477,6 @@ class GasDynamics:
         has_heat = callable(kappa) or kappa != 0.0
         if self.diffusion is None and not has_heat:
             return brought
-        from patchwork import CellOperator
 
         cells = self.cells
         k, gamma = BOLTZMANN, self.gamma
@@ -1515,9 +1500,7 @@ class GasDynamics:
             )
             a = rho * np.broadcast_to(np.asarray(d, dtype=float), rho.shape)
             faces = self._operator_faces(lambda boundary: 0.0)
-            operator = CellOperator(
-                self.hierarchy, diffusion=a, reaction=rho / dt, faces=faces, **options
-            )
+            operator = self._operator("metal", faces, a, rho / dt, options)
             fraction = operator.solve(integrated=cells.volumes * metal / dt)
             enthalpy = (
                 gamma
@@ -1526,7 +1509,9 @@ class GasDynamics:
                 * temperature
                 * (1.0 / self.masses["metal"] - 1.0 / self.masses["gas"])
             )
-            delta = rho * fraction - metal
+            # V (rho Y - rho_m) = dt (lift - S Y): the fluxes of the faces, so the
+            # totals change by the inflow faces only, whatever the solve's residual
+            delta = dt * self._net_flux(operator, fraction) / cells.volumes
             metal = metal + delta
             gas = gas - delta
             # the enthalpy the metal flux carries: the two-point flux of each face
@@ -1561,30 +1546,11 @@ class GasDynamics:
             faces = self._operator_faces(
                 lambda boundary: float(boundary.temperature)  # type: ignore[arg-type]
             )
-            # a conductivity that is a number: one assembly while the mesh and the
-            # kinds of the boundaries stay
-            key = (
-                id(self.hierarchy),
-                tuple(b.kind for b in self.boundaries.values()),
-                None if callable(kappa) else kappa,
+            operator = self._operator(
+                "heat", faces, conductivity, capacity / dt, options
             )
-            operator = None
-            cached = self._conduction
-            if key[2] is not None and cached is not None and cached[0] == key:
-                operator = cached[1]
-                operator.set_conditions(faces)
-                operator.set_reaction(capacity / dt)
-            if operator is None:
-                operator = CellOperator(
-                    self.hierarchy,
-                    diffusion=conductivity,
-                    reaction=capacity / dt,
-                    faces=faces,
-                    **options,
-                )
-                self._conduction = (key, operator)
             new = operator.solve(integrated=cells.volumes * internal / dt)
-            energy = energy + capacity * new - internal
+            energy = energy + dt * self._net_flux(operator, new) / cells.volumes
             for cell, strength, face in inflows:
                 reservoir = float(self.boundaries[face].temperature)  # type: ignore[arg-type]
                 brought[_ENERGY] += dt * float(
@@ -1724,5 +1690,5 @@ class GasDynamics:
         self.hierarchy = self.hierarchy.regrid(tags, **options)
         self.register = FluxRegister(self.hierarchy)
         self._inputs.clear()
-        self._conduction = None
+        self._operators = {}
         self._mesh()
