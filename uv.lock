@@ -1016,8 +1016,8 @@ toml = [
 
 [[package]]
 name = "cunumpy"
-version = "0.7.2"
-source = { git = "https://github.com/max-models/cunumpy?branch=devel#bf29d235349c31a6371c1950eecce19849a2299a" }
+version = "0.8.0"
+source = { git = "https://github.com/max-models/cunumpy?branch=devel#025a24812e754d78545533092228560f2a601d22" }
 dependencies = [
     { name = "array-api-compat" },
     { name = "maybempi" },
@@ -1025,6 +1025,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "scope-profiler" },
+    { name = "threadpoolctl" },
 ]
 
 [[package]]
@@ -2476,7 +2477,7 @@ wheels = [
 [[package]]
 name = "mpiarray"
 version = "0.2.1"
-source = { git = "https://github.com/max-models/mpiarray?branch=devel#3683d7b2d5926d15a2e7c3285e8004a9dc5f97c4" }
+source = { git = "https://github.com/max-models/mpiarray?branch=devel#85bb03a73659db24bdb479e1f0c1b72655e870b6" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
@@ -2489,7 +2490,7 @@ dependencies = [
 [[package]]
 name = "mpifield"
 version = "0.1.0"
-source = { git = "https://github.com/max-models/mpifield?branch=devel#6b633102ff3dcbde216f63e7dafd4e743c9373d0" }
+source = { git = "https://github.com/max-models/mpifield?branch=devel#f1b7b8250bbb3951aba9a20eb27bba762b66d0d2" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
@@ -2498,7 +2499,7 @@ dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pyccel" },
+    { name = "pyccel", marker = "sys_platform != 'emscripten'" },
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -3138,7 +3139,7 @@ wheels = [
 [[package]]
 name = "patchwork-amr"
 version = "0.2.0"
-source = { git = "https://github.com/max-models/patchwork?branch=devel#c86dcf08ab57786b5fe31276935e6082827fc670" }
+source = { git = "https://github.com/max-models/patchwork?branch=devel#965feefb6a7bfbc3c97dec75c9e59327dc8fdc2c" }
 dependencies = [
     { name = "cunumpy" },
     { name = "maybempi" },
@@ -4874,6 +4875,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/aa/31/3c5e7373c0fba3362ddc59a0b1f68659b3b91bb4c2b4e6ff5eae2cb75f96/textx-4.4.0.tar.gz", hash = "sha256:a7b15a4698b503edde631d5227c0d0f6024898a86a7924b5fc741973305f9286", size = 63347, upload-time = "2026-07-08T19:55:44.023Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/81/23/30bd4ceab44b547f97fd88ce95eeef3f461cf357a49a32cc1c8c582eae8e/textx-4.4.0-py3-none-any.whl", hash = "sha256:f08071316d662d8dbecb0e8322510eeba71e89fa91c69a5278cbebfd1debde42", size = 68587, upload-time = "2026-07-08T19:55:42.137Z" },
+]
+
+[[package]]
+name = "threadpoolctl"
+version = "3.8.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/56/97/b4748951a683e369513691c8eea33d100298d556308dcb0ab66b132a67f0/threadpoolctl-3.8.0.tar.gz", hash = "sha256:01080674ad7ac6182429c918a79de92da789bb448acc02fc0b620b1abd6b6137", size = 39424, upload-time = "2026-11-05T11:08:51.112Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/1b/831f2de4840a25db1dd7b1afea433ccafe6bb10aca07e13264f2079462d0/threadpoolctl-3.8.0-py3-none-any.whl", hash = "sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da", size = 32091, upload-time = "2026-11-05T11:08:49.773Z" },
 ]
 
 [[package]]
