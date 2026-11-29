@@ -23,7 +23,7 @@ from carafe.fluid1d import FluidSpecies
 from carafe.spatial import (
     CellGrid,
     Collision,
-    Fluid2D,
+    Fluid,
     Inlet,
     NeutralFluid2D,
     NeutralSpecies,
@@ -365,7 +365,7 @@ def driver_models(driver):
                 FluidSpecies(s, E * driver.ion_mean_free_path / (s.mass * thermal))
             )
     volume = np.pi * radius**2 * length
-    plasma = Fluid2D(
+    plasma = Fluid(
         grid, species, driver.reactions, fixed=driver.fixed, gas_temperature=tg,
         momentum_transfer=driver.momentum_transfer,
         ion_mean_free_path=driver.ion_mean_free_path, heating=25e3 / volume,

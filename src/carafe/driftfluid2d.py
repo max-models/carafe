@@ -137,7 +137,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.sparse as sp
@@ -152,6 +152,9 @@ from carafe._profiling import _PROFILE_TAGS
 from carafe.datasets import variable
 from carafe.magnetron import TargetMaterial, lotz_ionization
 from carafe.sputtering import BohdanskyYield, potential_emission_yield
+
+if TYPE_CHECKING:
+    from carafe.driftfluid3d import DriftFluid3DState
 
 __all__ = [
     "DriftFluid2D",
@@ -458,7 +461,8 @@ class Run:
         probe_x: The ``x`` of the probe (m), the cell centre nearest the request.
         amplitudes: Complex Fourier coefficients of ``probe / mean`` per mode
             ``0 .. ny // 2``, shape ``(nt, ny // 2 + 1)``.
-        state: The final state.
+        state: The final state (a `DriftFluid2DState`, or a
+            `carafe.driftfluid3d.DriftFluid3DState` from `carafe.driftfluid3d.DriftFluid3D.run`).
         steps: The number of steps taken.
         length_y: The azimuthal period (m).
         series: Further records, shape ``(nt, ny)``: ``"density_cathode"`` (the cell
@@ -470,7 +474,7 @@ class Run:
     probe: np.ndarray
     probe_x: float
     amplitudes: np.ndarray
-    state: DriftFluid2DState
+    state: DriftFluid2DState | DriftFluid3DState
     steps: int
     length_y: float = 0.0
     series: dict[str, np.ndarray] = field(default_factory=dict)
@@ -896,6 +900,200 @@ class LinearModes:
         )
 
 
+class _DriftFluidCore:
+    """What `DriftFluid2D` and `carafe.driftfluid3d.DriftFluid3D` share.
+
+    The collision frequency and the energy loss (functions of the local state alone), the
+    linear solve of the Poisson matrix, the implicit-permittivity Euler stage and the
+    SSP-RK3 combination. A subclass provides ``_pack`` and ``_rhs``.
+    """
+
+    bohm: float
+    bohm_below: float | None
+    momentum_rate: float | Callable[[Any], Any]
+    ion_mass: float
+    ion_temperature: float
+    ionization_rate: Callable[[Any], Any]
+    excitation_rate: Callable[[Any], Any] | None
+    ionization_energy_ev: float
+    excitation_energy_ev: float
+    external_sources: dict[str, np.ndarray]
+    floor_added: dict
+    metal: TargetMaterial | None
+    metal_mass: float
+    metal_collisions: bool
+    metal_momentum_rate: float | Callable[[Any], Any]
+    metal_ionization_rate: Callable[[Any], Any] | None
+    metal_excitation_rate: Callable[[Any], Any] | None
+    metal_double_ionization_rate: Callable[[Any], Any] | None
+    _k0: float
+    _lu: spla.SuperLU | None
+
+    def _pack(self, state) -> dict:
+        raise NotImplementedError
+
+    def _rhs(self, u: dict, phi_prev: np.ndarray, dtau: float):
+        raise NotImplementedError
+
+    def _bohm_nu(self, omega):
+        nu = self.bohm * np.abs(omega) / 16.0
+        if self.bohm_below is not None:
+            field = ELECTRON_MASS * np.abs(omega) / E
+            nu = nu / (1.0 + (field / self.bohm_below) ** 4)
+        return nu
+
+    def _metal_momentum(self, te: np.ndarray) -> np.ndarray | float:
+        """``k_eM(T_e)``, the electron-metal momentum-transfer rate coefficient (m^3/s)."""
+        rate = self.metal_momentum_rate
+        return rate(te) if callable(rate) else rate
+
+    def _collision_gas(
+        self, gas: np.ndarray, te: np.ndarray, metal: np.ndarray | None = None
+    ) -> np.ndarray:
+        """The gas density times ``k_en(T_e) / k_0``: what the collision frequency scales with.
+
+        With the metal atom density ``metal`` (and ``metal_collisions``) their momentum
+        transfer ``k_eM M / k_0`` is added.
+        """
+        out = gas * self.momentum_rate(te) if callable(self.momentum_rate) else gas
+        if metal is not None and self.metal is not None and self.metal_collisions:
+            out = out + metal * self._metal_momentum(te) / self._k0
+        return out
+
+    def _energy_loss(
+        self,
+        ne: np.ndarray,
+        te: np.ndarray,
+        gas: np.ndarray,
+        gas_c,
+        metal=None,
+        metal_ions=None,
+    ):
+        """Electron energy loss rate (eV m^-3 s^-1): elastic, ionization and excitation.
+
+        ``gas_c`` is the argon part of `_collision_gas`. With the metal atom density
+        ``metal`` its ionization energy is lost too, and with ``metal_collisions`` its
+        excitation and elastic losses; with the ``M+`` density ``metal_ions`` (and
+        ``double_ionization``) the second ionization energy.
+        """
+        elastic = (
+            3.0
+            * ELECTRON_MASS
+            / self.ion_mass
+            * self._k0
+            * gas_c
+            * ne
+            * (te - self.ion_temperature)
+        )
+        loss = elastic + self.ionization_energy_ev * self.ionization_rate(te) * gas * ne
+        if self.excitation_rate is not None:
+            loss = (
+                loss + self.excitation_energy_ev * self.excitation_rate(te) * gas * ne
+            )
+        if metal is not None and self.metal is not None:
+            assert self.metal_ionization_rate is not None
+            loss = loss + (
+                self.metal.ionization_energy
+                * self.metal_ionization_rate(te)
+                * metal
+                * ne
+            )
+            if self.metal_collisions:
+                assert self.metal_excitation_rate is not None
+                assert self.metal.excitation_energy is not None
+                loss = loss + (
+                    self.metal.excitation_energy
+                    * self.metal_excitation_rate(te)
+                    * metal
+                    * ne
+                )
+                loss = loss + (
+                    3.0
+                    * ELECTRON_MASS
+                    / self.metal_mass
+                    * self._metal_momentum(te)
+                    * metal
+                    * ne
+                    * (te - self.ion_temperature)
+                )
+        if metal_ions is not None and self.metal is not None:
+            assert self.metal_double_ionization_rate is not None
+            assert self.metal.second_ionization_energy is not None
+            loss = loss + (
+                self.metal.second_ionization_energy
+                * self.metal_double_ionization_rate(te)
+                * metal_ions
+                * ne
+            )
+        return loss
+
+    def _solve_linear(self, matrix, rhs: np.ndarray) -> np.ndarray:
+        """Solve ``matrix x = rhs``, refining with the last LU factors while they still work.
+
+        The matrix changes by a few percent per stage, so the previous factorisation is a
+        very good preconditioner; the iteration runs to a relative residual of 1e-12
+        (the solution is as exact as a fresh factorisation) and refactorises when it
+        does not get there in a few sweeps.
+        """
+        scale = np.linalg.norm(rhs) + 1e-300
+        if self._lu is not None:
+            x = self._lu.solve(rhs)
+            for _ in range(10):
+                residual = rhs - matrix @ x
+                if np.linalg.norm(residual) <= 1e-12 * scale:
+                    return x
+                x = x + self._lu.solve(residual)
+        lu = spla.splu(matrix, permc_spec="COLAMD")
+        self._lu = lu
+        return lu.solve(rhs)
+
+    def stationary_sources(self, state) -> dict[str, np.ndarray]:
+        """The external sources that make ``state`` stationary (well-balanced equilibria).
+
+        Sets ``external_sources`` to ``-d u / d t`` of the state without them and returns
+        it, so that the state is a steady state of the discrete equations and only a
+        perturbation evolves; the way to test linear growth on an equilibrium that
+        the physical sources would not hold.
+        """
+        self.external_sources = {}
+        u = self._pack(state)
+        du, _ = self._rhs(u, state.potential, 0.0)
+        self.external_sources = {key: -value for key, value in du.items() if key in u}
+        return self.external_sources
+
+    def _euler(self, u, phi_prev, dt):
+        du, phi = self._rhs(u, phi_prev, dt)
+        out = {}
+        for key, value in u.items():
+            if key == "w":
+                # backward Euler on the (stiff, local) energy loss, linearised in w
+                new = value + dt * du["w"] / (1.0 + dt * du["_dloss"])
+                new = np.maximum(new, 1.5 * TE_FLOOR * N_FLOOR)
+            else:
+                new = value + dt * du[key]
+                if key in ("ne", "ni", "N"):
+                    clipped = np.maximum(new, N_FLOOR)
+                    self.floor_added[key] += float((clipped - new).sum())
+                    new = clipped
+                elif key in ("M", "nm", "nm2"):  # the metal may vanish: floored at zero
+                    clipped = np.maximum(new, 0.0)
+                    added = float((clipped - new).sum())
+                    self.floor_added[key] = self.floor_added.get(key, 0.0) + added
+                    new = clipped
+            out[key] = new
+        return out, phi
+
+    def _ssp_rk3(self, state, dt: float) -> tuple[dict, np.ndarray]:
+        """The unknowns and the potential after one SSP-RK3 step of ``dt`` from ``state``."""
+        u0 = self._pack(state)
+        phi = state.potential
+        u1, phi = self._euler(u0, phi, dt)
+        u2, phi = self._euler(u1, phi, dt)
+        u2 = {k: 0.75 * u0[k] + 0.25 * u2[k] for k in u0}
+        u3, phi = self._euler(u2, phi, dt)
+        return {k: u0[k] / 3.0 + 2.0 / 3.0 * u3[k] for k in u0}, phi
+
+
 def _ssp_problem() -> ConvergenceProblem:
     """A uniform plasma, periodic in x and y, growing by ionization while its ions spin up.
 
@@ -978,7 +1176,7 @@ def _ssp_problem() -> ConvergenceProblem:
     ),
 )
 @dataclass
-class DriftFluid2D:
+class DriftFluid2D(_DriftFluidCore):
     """The magnetron plane of the module docstring.
 
     Attributes:
@@ -1509,13 +1707,6 @@ class DriftFluid2D:
             **metal,
         )
 
-    def _bohm_nu(self, omega):
-        nu = self.bohm * np.abs(omega) / 16.0
-        if self.bohm_below is not None:
-            field = ELECTRON_MASS * np.abs(omega) / E
-            nu = nu / (1.0 + (field / self.bohm_below) ** 4)
-        return nu
-
     # -- transport coefficients -------------------------------------------------------
 
     def _collisions(self, gas_xf, gas_yf):
@@ -1525,91 +1716,6 @@ class DriftFluid2D:
             nu = np.maximum(self._k0 * gas + self._bohm_nu(omega), 1.0)
             out.append((E * nu / (ELECTRON_MASS * (nu**2 + omega**2)), omega / nu))
         return out
-
-    def _metal_momentum(self, te: np.ndarray) -> np.ndarray | float:
-        """``k_eM(T_e)``, the electron-metal momentum-transfer rate coefficient (m^3/s)."""
-        rate = self.metal_momentum_rate
-        return rate(te) if callable(rate) else rate
-
-    def _collision_gas(
-        self, gas: np.ndarray, te: np.ndarray, metal: np.ndarray | None = None
-    ) -> np.ndarray:
-        """The gas density times ``k_en(T_e) / k_0``: what the collision frequency scales with.
-
-        With the metal atom density ``metal`` (and ``metal_collisions``) their momentum
-        transfer ``k_eM M / k_0`` is added.
-        """
-        out = gas * self.momentum_rate(te) if callable(self.momentum_rate) else gas
-        if metal is not None and self.metal is not None and self.metal_collisions:
-            out = out + metal * self._metal_momentum(te) / self._k0
-        return out
-
-    def _energy_loss(
-        self,
-        ne: np.ndarray,
-        te: np.ndarray,
-        gas: np.ndarray,
-        gas_c,
-        metal=None,
-        metal_ions=None,
-    ):
-        """Electron energy loss rate (eV m^-3 s^-1): elastic, ionization and excitation.
-
-        ``gas_c`` is the argon part of `_collision_gas`. With the metal atom density
-        ``metal`` its ionization energy is lost too, and with ``metal_collisions`` its
-        excitation and elastic losses; with the ``M+`` density ``metal_ions`` (and
-        ``double_ionization``) the second ionization energy.
-        """
-        elastic = (
-            3.0
-            * ELECTRON_MASS
-            / self.ion_mass
-            * self._k0
-            * gas_c
-            * ne
-            * (te - self.ion_temperature)
-        )
-        loss = elastic + self.ionization_energy_ev * self.ionization_rate(te) * gas * ne
-        if self.excitation_rate is not None:
-            loss = (
-                loss + self.excitation_energy_ev * self.excitation_rate(te) * gas * ne
-            )
-        if metal is not None and self.metal is not None:
-            assert self.metal_ionization_rate is not None
-            loss = loss + (
-                self.metal.ionization_energy
-                * self.metal_ionization_rate(te)
-                * metal
-                * ne
-            )
-            if self.metal_collisions:
-                assert self.metal_excitation_rate is not None
-                assert self.metal.excitation_energy is not None
-                loss = loss + (
-                    self.metal.excitation_energy
-                    * self.metal_excitation_rate(te)
-                    * metal
-                    * ne
-                )
-                loss = loss + (
-                    3.0
-                    * ELECTRON_MASS
-                    / self.metal_mass
-                    * self._metal_momentum(te)
-                    * metal
-                    * ne
-                    * (te - self.ion_temperature)
-                )
-        if metal_ions is not None and self.metal is not None:
-            assert self.metal_double_ionization_rate is not None
-            assert self.metal.second_ionization_energy is not None
-            loss = loss + (
-                self.metal.second_ionization_energy
-                * self.metal_double_ionization_rate(te)
-                * metal_ions
-                * ne
-            )
-        return loss
 
     def _dx_cell(self, f: np.ndarray) -> np.ndarray:
         """Central ``d f / dx`` on cells, one-sided half-steps at the ends."""
@@ -1755,26 +1861,6 @@ class DriftFluid2D:
         if self.metal is None or self.argon_emission == "model":
             return self.secondary_emission
         return self.metal.argon_secondary
-
-    def _solve_linear(self, matrix, rhs: np.ndarray) -> np.ndarray:
-        """Solve ``matrix x = rhs``, refining with the last LU factors while they still work.
-
-        The matrix changes by a few percent per stage, so the previous factorisation is a
-        very good preconditioner; the iteration runs to a relative residual of 1e-12
-        (the solution is as exact as a fresh factorisation) and refactorises when it
-        does not get there in a few sweeps.
-        """
-        scale = np.linalg.norm(rhs) + 1e-300
-        if self._lu is not None:
-            x = self._lu.solve(rhs)
-            for _ in range(10):
-                residual = rhs - matrix @ x
-                if np.linalg.norm(residual) <= 1e-12 * scale:
-                    return x
-                x = x + self._lu.solve(residual)
-        lu = spla.splu(matrix, permc_spec="COLAMD")
-        self._lu = lu
-        return lu.solve(rhs)
 
     def _anode_flux(self, ne, te, gas, ex, ey):
         """Electron flux out through the anode face: the drift of the adjacent cell, outflow only.
@@ -2290,20 +2376,6 @@ class DriftFluid2D:
             mode, k, values[order], profiles, self.x.copy(), matrix=matrix
         )
 
-    def stationary_sources(self, state: DriftFluid2DState) -> dict[str, np.ndarray]:
-        """The external sources that make ``state`` stationary (well-balanced equilibria).
-
-        Sets ``external_sources`` to ``-d u / d t`` of the state without them and returns
-        it, so that the state is a steady state of the discrete equations and only a
-        perturbation evolves; the way to test linear growth on an equilibrium that
-        the physical sources would not hold.
-        """
-        self.external_sources = {}
-        u = self._pack(state)
-        du, _ = self._rhs(u, state.potential, 0.0)
-        self.external_sources = {key: -value for key, value in du.items() if key in u}
-        return self.external_sources
-
     def _unpack(self, u: dict, phi: np.ndarray, time: float) -> DriftFluid2DState:
         if "w" in u:
             te = np.clip(
@@ -2334,28 +2406,6 @@ class DriftFluid2D:
             **metal,
         )
 
-    def _euler(self, u, phi_prev, dt):
-        du, phi = self._rhs(u, phi_prev, dt)
-        out = {}
-        for key, value in u.items():
-            if key == "w":
-                # backward Euler on the (stiff, local) energy loss, linearised in w
-                new = value + dt * du["w"] / (1.0 + dt * du["_dloss"])
-                new = np.maximum(new, 1.5 * TE_FLOOR * N_FLOOR)
-            else:
-                new = value + dt * du[key]
-                if key in ("ne", "ni", "N"):
-                    clipped = np.maximum(new, N_FLOOR)
-                    self.floor_added[key] += float((clipped - new).sum())
-                    new = clipped
-                elif key in ("M", "nm", "nm2"):  # the metal may vanish: floored at zero
-                    clipped = np.maximum(new, 0.0)
-                    added = float((clipped - new).sum())
-                    self.floor_added[key] = self.floor_added.get(key, 0.0) + added
-                    new = clipped
-            out[key] = new
-        return out, phi
-
     @profile("carafe.DriftFluid2D.step", tags=_PROFILE_TAGS)
     @method(
         equations={
@@ -2373,14 +2423,8 @@ class DriftFluid2D:
     )
     def step(self, state: DriftFluid2DState, dt: float) -> DriftFluid2DState:
         """Advance by ``dt`` with SSP-RK3; the potential of the result is that of the last stage."""
-        u0 = self._pack(state)
-        phi = state.potential
-        u1, phi = self._euler(u0, phi, dt)
-        u2, phi = self._euler(u1, phi, dt)
-        u2 = {k: 0.75 * u0[k] + 0.25 * u2[k] for k in u0}
-        u3, phi = self._euler(u2, phi, dt)
-        u3 = {k: u0[k] / 3.0 + 2.0 / 3.0 * u3[k] for k in u0}
-        return self._unpack(u3, phi, state.time + dt)
+        u, phi = self._ssp_rk3(state, dt)
+        return self._unpack(u, phi, state.time + dt)
 
     @method(
         equations={

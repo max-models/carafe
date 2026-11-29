@@ -16,7 +16,7 @@ from carafe.spatial import (
     Conductor3D,
     DriverCoupling,
     EdgeGrid,
-    Fluid2D,
+    Fluid,
     ImpedanceConductor3D,
     InductiveField2D,
     InductiveField3D,
@@ -243,7 +243,7 @@ def test_neutral_fluid_2d():
 
 def test_fluid_2d():
     species = [FluidSpecies(ELECTRON, 1.0), FluidSpecies(H_ION, 500.0)]
-    numbers = Fluid2D(
+    numbers = Fluid(
         grid(),
         species,
         fixed={"H2": 1e20},
@@ -255,7 +255,7 @@ def test_fluid_2d():
         ion_mean_free_path=0.01,
         wall_potential=5.0,
     )
-    quantities = Fluid2D(
+    quantities = Fluid(
         grid(),
         species,
         fixed={"H2": 1e14 * u.cm**-3},
@@ -279,6 +279,6 @@ def test_fluid_2d():
     np.testing.assert_allclose(quantities._fixed["H2"], 2e20)
     assert quantities.gas_temperature == pytest.approx(300 * KELVIN_IN_EV)
     with pytest.raises(ValueError, match="heating"):
-        Fluid2D(grid(), species, fixed={"H2": 1e20}, heating="1 W")
+        Fluid(grid(), species, fixed={"H2": 1e20}, heating="1 W")
     with pytest.raises(ValueError, match="gas_temperature"):
-        Fluid2D(grid(), species, fixed={"H2": 1e20}, gas_temperature="1 m")
+        Fluid(grid(), species, fixed={"H2": 1e20}, gas_temperature="1 m")

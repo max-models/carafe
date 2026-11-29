@@ -46,12 +46,12 @@ def build(**options) -> DriftFluid2D:
 
 def coupled_run():
     """The drift fluid with the gas dynamics."""
-    gas = GasDynamics(
+    gas = GasDynamics.uniform(
         GAP,
         NX,
         boundaries={
-            "left": Boundary.wall(300.0),
-            "right": Boundary.inflow(PRESSURE, 300.0),
+            "x_lower": Boundary.wall(300.0),
+            "x_upper": Boundary.inflow(PRESSURE, 300.0),
         },
     )
     gas.set_uniform(PRESSURE, 300.0)

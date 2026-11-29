@@ -1,4 +1,4 @@
-"""`Fluid2D` on refined patches: conservation across levels, convergence, sharp features.
+"""`Fluid` on refined patches: conservation across levels, convergence, sharp features.
 
 One implicit step of all levels together on the leaf cells, one flux per leaf face
 (a coarse cell has one face per finer neighbour), the coarse value of a face between
@@ -18,7 +18,7 @@ from scipy.special import erf
 from carafe import ELECTRON, Reaction, Species
 from carafe.driver import illustrative_hydrogen_driver
 from carafe.fluid1d import FluidSpecies
-from carafe.spatial import Fluid2D, PatchGrid
+from carafe.spatial import Fluid, PatchGrid
 
 pytest.importorskip("patchwork")
 
@@ -37,7 +37,7 @@ def driver():
         return illustrative_hydrogen_driver(coupling="solenoid", field_factor=1.0)
 
 
-def hydrogen_fluid(driver, grid, **settings) -> Fluid2D:
+def hydrogen_fluid(driver, grid, **settings) -> Fluid:
     tg = driver.model_options["gas_temperature"]
     species = [FluidSpecies(ELECTRON, 1.0)]
     for s in driver.species:
@@ -45,7 +45,7 @@ def hydrogen_fluid(driver, grid, **settings) -> Fluid2D:
             thermal = np.sqrt(8.0 * E * tg / (np.pi * s.mass))
             mobility = E * driver.ion_mean_free_path / (s.mass * thermal)
             species.append(FluidSpecies(s, mobility))
-    return Fluid2D(
+    return Fluid(
         grid,
         species,
         driver.reactions,
@@ -101,7 +101,7 @@ def test_a_time_step_on_three_levels_conserves_particles_and_energy(
             ],
         )
         ionization = Reaction(("e", "Ar"), ("e", "e", "Ar+"), 1e-16, name="ionization")
-        fluid = Fluid2D(
+        fluid = Fluid(
             grid,
             [FluidSpecies(ELECTRON, 30.0), FluidSpecies(ARGON_ION, 0.1)],
             [ionization],
@@ -160,11 +160,11 @@ def test_the_faces_between_levels_cancel_to_round_off(driver) -> None:
 
 
 def test_the_composite_update_is_patchworks_refluxed_update(driver) -> None:
-    """Fluid2D's fluxes in an explicit step of patchwork, refluxed by its FluxRegister.
+    """Fluid's fluxes in an explicit step of patchwork, refluxed by its FluxRegister.
 
     Each patch takes the fluxes of its faces that are leaf faces and a wrong flux (zero)
     on the coarse faces under finer patches; after the register's reflux the leaf cells
-    have changed as the divergence of Fluid2D's faces says, to round-off.
+    have changed as the divergence of Fluid's faces says, to round-off.
     """
     patchwork = pytest.importorskip("patchwork")
     if not hasattr(patchwork, "FluxRegister"):
@@ -247,7 +247,7 @@ SIZE = 0.1
 
 def blob_fluid(
     grid: PatchGrid, width: float, centre: tuple[float, float], length: float
-) -> tuple[Fluid2D, np.ndarray]:
+) -> tuple[Fluid, np.ndarray]:
     """A Gaussian source of ``width`` at ``centre``, lost in the volume over ``length``.
 
     Isothermal electrons and drift-diffusion ions, as in the ambipolar tests of
@@ -272,7 +272,7 @@ def blob_fluid(
         Reaction((name, "X"), ("X",), nu / partner, name=f"{name} loss")
         for name in ("e", "H2+")
     ]
-    fluid = Fluid2D(
+    fluid = Fluid(
         grid,
         [FluidSpecies(ELECTRON, MU_E), FluidSpecies(H2_ION, MU_I)],
         losses,

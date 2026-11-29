@@ -12,8 +12,8 @@ every species, the electron energy and Poisson's equation, implicit, with
 boundaries that can be changed between steps.
 
 `GasDynamics` is the neutral gas of a sputtering magnetron, argon and the sputtered
-metal as one compressible gas in one or two dimensions (its boundaries and sources are in
-`carafe.gasdynamics`).
+metal as one compressible gas in one, two or three dimensions on a patchwork hierarchy
+(its boundaries and sources are in `carafe.gasdynamics`).
 
 `RFDriver` is a 0D RF driver: a global model of its plasma and a transformer
 model of the coil's coupling, giving the coil current and the RF power transfer efficiency
@@ -22,12 +22,17 @@ model of the coil's coupling, giving the coil current and the RF power transfer 
 windings, conductors and a prescribed plasma in a 2D cut or in r–z, with cold or viscous
 electrons, `DriverCoupling`, that field with a power-dependent plasma, and
 `InductiveField3D`, the field in 3D on the edges of a Cartesian grid.
-`Fluid2D`, the driver plasma as a multi-species fluid heated by that field.
+`Fluid`, the driver plasma as a multi-species fluid heated by that field.
 
 `HallThruster1D` is the 1D axial model of a Hall thruster: neutrals, ions with
 momentum and quasineutral electrons with an anomalous collision frequency and an
 energy equation with wall losses, the discharge current from the voltage
 (`carafe.hall`).
+
+`DriftFluid2D` is the axial-azimuthal plane of a magnetron discharge, a drift fluid with
+Hall-tensor electrons, inertial ions, the gas and Poisson's equation, in which spokes grow
+(`carafe.driftfluid2d`); `DriftFluid3D` adds the radial direction and a field of any
+direction, such as the magnetron's arch (`carafe.driftfluid3d`).
 
 `MHD2D` is ideal and resistive MHD in the plane (three velocity and field components) on the patches
 of a patchwork hierarchy, the in-plane field from a nodal vector potential so that its
@@ -49,6 +54,7 @@ from carafe.driftfluid2d import (
     SpokeReport,
     spoke_report,
 )
+from carafe.driftfluid3d import DriftFluid3D, DriftFluid3DState
 from carafe.driver import Coil, DriverState, RFDriver
 from carafe.fluid1d import (
     Boundary,
@@ -78,7 +84,7 @@ from carafe.spatial import (
     CellGrid,
     Conductor,
     DriverCoupling,
-    Fluid2D,
+    Fluid,
     InductiveField2D,
     InductiveField3D,
     InductiveSolution,
@@ -101,10 +107,12 @@ __all__ = [
     "Cusp",
     "DriftFluid2D",
     "DriftFluid2DState",
+    "DriftFluid3D",
+    "DriftFluid3DState",
     "DriverCoupling",
     "DriverState",
     "Fluid1D",
-    "Fluid2D",
+    "Fluid",
     "FluidSpecies",
     "FluidState",
     "GasCoupledDriftFluid",

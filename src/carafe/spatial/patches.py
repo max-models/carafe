@@ -2,11 +2,15 @@
 
 `PatchGrid` has the interface of `carafe.spatial.grid.CellGrid`, so
 every spatial model runs on either: fields are arrays over the leaf cells, shape
-``(n,)``, instead of ``(nx, ny)``. The geometry and the operator are patchwork's
-(`patchwork.CellOperator`): the curl-curl of the field normal to the plane, a
-scalar in a cut and the azimuthal component in r–z, assembled from the same energy as
-`CellGrid`'s, its coarse–fine faces the symmetric variant (the power balance holds
-to round-off), and the curl of a field from the operator's own faces
+``(n,)``, instead of ``(nx, ny)``. The hierarchy is 1D, 2D (a cut or r–z) or 3D
+(Cartesian); its leaf cells and their faces are patchwork's
+(`patchwork.CompositeCells`), all that the finite-volume models
+(`carafe.spatial.Fluid`) take. The inductive field needs a 2D grid: its operator is
+patchwork's (`patchwork.CellOperator`), assembled when first used: the curl-curl of
+the field normal to the plane, a scalar in a cut and the azimuthal component in r–z,
+assembled from the same energy as `CellGrid`'s, its coarse–fine faces the symmetric
+variant (the power balance holds to round-off), and the curl of a field from the
+operator's own faces
 (`patchwork.CellOperator.curl`). A coarse base level reaches the far boundary and
 finer patches cover the source, so where the stretched tensor grid refines whole rows
 and columns, the patches refine only the places that need it.
@@ -34,24 +38,24 @@ if TYPE_CHECKING:
 
 __all__ = ["PatchGrid"]
 
-#: Physical boxes ``((x0, x1), (y0, y1))``.
-Box = tuple[tuple[float, float], tuple[float, float]]
+#: Physical boxes ``((x0, x1), (y0, y1))``, one interval per axis.
+Box = tuple[tuple[float, float], ...]
 _FACE_NAMES = (("x_lower", "x_upper"), ("y_lower", "y_upper"))
+_EDGE_NAMES = ("x_edges", "y_edges", "z_edges")
 
 
 def _level_tags(
-    hierarchy: AMRHierarchy,
-    level: int,
-    function: Callable[[np.ndarray, np.ndarray, int], Any],
+    hierarchy: AMRHierarchy, level: int, function: Callable[..., Any]
 ) -> np.ndarray:
-    """``function`` on the cell centres of a whole level, as tags of that level."""
-    dx, dy = hierarchy.spacing(level)
-    (x0, _), (y0, _) = hierarchy.bounds
-    nx, ny = hierarchy.level_shape(level)
-    xx, yy = np.meshgrid(
-        x0 + (np.arange(nx) + 0.5) * dx, y0 + (np.arange(ny) + 0.5) * dy, indexing="ij"
-    )
-    return np.broadcast_to(np.asarray(function(xx, yy, level), dtype=bool), (nx, ny))
+    """``function(*centres, level)`` on the cells of a whole level, as its tags."""
+    spacing = hierarchy.spacing(level)
+    shape = tuple(hierarchy.level_shape(level))
+    axes = [
+        lower + (np.arange(n) + 0.5) * h
+        for (lower, _), n, h in zip(hierarchy.bounds, shape, spacing, strict=True)
+    ]
+    centres = np.meshgrid(*axes, indexing="ij")
+    return np.broadcast_to(np.asarray(function(*centres, level), dtype=bool), shape)
 
 
 def _min_overlapping(
@@ -79,25 +83,37 @@ def _min_overlapping(
 
 
 class PatchGrid:
-    """The leaf cells of a patch hierarchy, in a cut or in r–z.
+    """The leaf cells of a patch hierarchy: 1D, a cut, r–z or 3D.
 
     Args:
-        hierarchy: A `patchwork.AMRHierarchy` (its ``geometry``, ``"cartesian"`` or
-            ``"cylindrical"``, is the grid's).
+        hierarchy: A `patchwork.AMRHierarchy` of one to three dimensions (its
+            ``geometry``, ``"cartesian"`` or ``"cylindrical"``, is the grid's; r–z only
+            in 2D).
         boundaries: The boundary of each axis, as for `CellGrid`: ``"dirichlet"``,
             ``"neumann"`` or ``"periodic"`` (which the hierarchy's ``periodic`` must
-            match); in r–z the axis, when the radius starts at 0.
+            match); in r–z the axis, when the radius starts at 0. By default the
+            hierarchy's periodic axes are periodic and the others ``"dirichlet"``.
     """
 
     def __init__(
         self,
         hierarchy: AMRHierarchy,
         *,
-        boundaries: tuple[AxisBoundary, AxisBoundary] = ("dirichlet", "dirichlet"),
+        boundaries: Sequence[AxisBoundary] | None = None,
     ) -> None:
-        """Number the leaf cells and assemble the operator."""
-        from patchwork import CellOperator, Dirichlet, Neumann
+        """Number the leaf cells."""
+        from patchwork import CompositeCells
 
+        ndim = int(hierarchy.ndim)
+        if boundaries is None:
+            boundaries = tuple(
+                "periodic" if periodic else "dirichlet"
+                for periodic in hierarchy.periodic
+            )
+        if len(boundaries) != ndim:
+            raise ValueError(f"expected {ndim} boundaries, one per axis")
+        if hierarchy.geometry == "cylindrical" and ndim != 2:
+            raise ValueError("an r–z grid is 2D")
         for axis, boundary in enumerate(boundaries):
             if boundary not in ("dirichlet", "neumann", "periodic"):
                 raise ValueError(f"unknown boundary {boundary!r}")
@@ -107,40 +123,67 @@ class PatchGrid:
                     f"periodic={hierarchy.periodic[axis]} disagree"
                 )
         self.hierarchy = hierarchy
+        self.ndim = ndim
         self.geometry: Geometry = hierarchy.geometry  # type: ignore[assignment]
-        self.boundaries = tuple(boundaries)
+        self.boundaries: tuple[AxisBoundary, ...] = tuple(boundaries)
+        self._operator: CellOperator | None = None
+        cells = CompositeCells(hierarchy)
+        self.cells = cells
+        self.size = cells.num_cells
+        self.shape = (self.size,)
+        #: Cell centres, ``(n, ndim)``.
+        self.centres = cells.centers.copy()
+        zeros = np.zeros(self.size)
+        #: Centres along the first three axes (``r`` and ``z`` in r–z); zero along an
+        #: axis the grid does not have.
+        self.x = self.centres[:, 0].copy()
+        self.y = self.centres[:, 1].copy() if ndim > 1 else zeros
+        self.z = self.centres[:, 2].copy() if ndim > 2 else zeros
+        self.xx, self.yy = self.x, self.y
+        #: Cross-section areas of the cells in the plane [m^2] (2D).
+        self.cell_areas = np.prod(cells.sizes, axis=1)
+        #: The length a cell extends out of the plane: 1 m in the cut, ``2 pi r`` in r–z.
+        self.circumference = (
+            2.0 * np.pi * self.x if self.cylindrical else np.ones(self.size)
+        )
+        #: Cell volumes [m^3] (per metre along ``z`` in the cut, per m^2 in 1D).
+        self.cell_volumes = cells.volumes.copy()
+
+    @property
+    def _component(self) -> str:
+        return "azimuthal" if self.cylindrical else "scalar"
+
+    def _face_conditions(self) -> dict[str, Any]:
+        """Patchwork's conditions on the domain's faces (2D), from the boundaries."""
+        from patchwork import Dirichlet, Neumann
+
         faces: dict[str, Any] = {}
-        for axis, boundary in enumerate(boundaries):
+        for axis, boundary in enumerate(self.boundaries):
             for side, name in enumerate(_FACE_NAMES[axis]):
                 if boundary == "periodic" or (axis == 0 and side == 0 and self.on_axis):
                     continue
                 faces[name] = (
                     Dirichlet(0.0) if boundary == "dirichlet" else Neumann(0.0)
                 )
-        self._faces = faces
-        self._component = "azimuthal" if self.cylindrical else "scalar"
-        self._operator: CellOperator = CellOperator(
-            hierarchy,
+        return faces
+
+    def _cell_operator(self) -> CellOperator:
+        """Patchwork's curl-curl of the normal field (2D), assembled once."""
+        if self._operator is not None:
+            return self._operator
+        if self.ndim != 2:
+            raise ValueError("the curl-curl of the normal field needs a 2D grid")
+        from patchwork import CellOperator
+
+        self._operator = CellOperator(
+            self.hierarchy,
             component=self._component,
-            faces=faces,
+            faces=self._face_conditions(),
             mean="arithmetic",
+            cells=self.cells,
             factorize=False,
         )
-        cells = self._operator.cells
-        self.cells = cells
-        self.size = cells.num_cells
-        self.shape = (self.size,)
-        self.x = cells.centers[:, 0].copy()
-        self.y = cells.centers[:, 1].copy()
-        self.xx, self.yy = self.x, self.y
-        #: Cross-section areas of the cells in the plane [m^2].
-        self.cell_areas = np.prod(cells.sizes, axis=1)
-        #: The length a cell extends out of the plane: 1 m in the cut, ``2 pi r`` in r–z.
-        self.circumference = (
-            2.0 * np.pi * self.x if self.cylindrical else np.ones(self.size)
-        )
-        #: Cell volumes [m^3] (per metre along ``z`` in the cut).
-        self.cell_volumes = cells.volumes.copy()
+        return self._operator
 
     # --- layouts -----------------------------------------------------------------
 
@@ -148,35 +191,38 @@ class PatchGrid:
     def refined(
         cls,
         bounds: Box,
-        base_shape: tuple[int, int],
-        refine: Sequence[Sequence[Box]] | Callable[[np.ndarray, np.ndarray, int], Any],
+        base_shape: tuple[int, ...],
+        refine: Sequence[Sequence[Box]] | Callable[..., Any],
         *,
         levels: int | None = None,
         geometry: Geometry = "cartesian",
-        boundaries: tuple[AxisBoundary, AxisBoundary] = ("dirichlet", "dirichlet"),
+        boundaries: Sequence[AxisBoundary] | None = None,
         buffer: int = 1,
         efficiency: float = 0.8,
     ) -> PatchGrid:
         """A coarse base of ``base_shape`` cells over ``bounds``, finer where asked.
 
-        ``refine[k]`` are the boxes level ``k + 1`` (each level twice as fine) must
-        cover; or a function ``refine(x, y, level)`` of the cell centres of a level that
-        is true where the next level is needed, for ``levels`` refined levels.
-        patchwork's regrid covers them with properly nested patches, ``buffer`` cells
-        wider. ``bounds`` and the boxes are in metres, or astropy Quantities or strings
-        such as ``"[[0, 0.1], [0, 0.2]] m"``.
+        ``refine[k]`` are the boxes (one interval per axis) level ``k + 1`` (each level
+        twice as fine) must cover; or a function ``refine(*centres, level)`` of the
+        cell centres of a level (``x, y`` in 2D, ``x, y, z`` in 3D) that is true where
+        the next level is needed, for ``levels`` refined levels. patchwork's regrid
+        covers them with properly nested patches, ``buffer`` cells wider. ``bounds``
+        and the boxes are in metres, or astropy Quantities or strings such as
+        ``"[[0, 0.1], [0, 0.2]] m"``. ``boundaries`` default to ``"dirichlet"``.
         """
         from patchwork import AMRHierarchy
 
         bounds = to_unit(bounds, "m", "bounds")
         if not callable(refine):
             refine = to_unit(refine, "m", "refine")
-
-        periodic = (boundaries[0] == "periodic", boundaries[1] == "periodic")
+        ndim = len(base_shape)
+        if boundaries is None:
+            boundaries = ("dirichlet",) * ndim
+        periodic = tuple(boundary == "periodic" for boundary in boundaries)
         hierarchy = AMRHierarchy(
-            base_shape, bounds, periodic=periodic, geometry=geometry
+            tuple(base_shape), bounds, periodic=periodic, geometry=geometry
         )
-        function: Callable[[np.ndarray, np.ndarray, int], Any]
+        function: Callable[..., Any]
         if callable(refine):
             if levels is None:
                 raise ValueError("a refinement function needs the number of levels")
@@ -185,10 +231,14 @@ class PatchGrid:
             boxes = [list(level) for level in refine]
             levels = len(boxes)
 
-            def in_boxes(x: np.ndarray, y: np.ndarray, level: int) -> np.ndarray:
-                inside = np.zeros(np.shape(x), dtype=bool)
-                for (x0, x1), (y0, y1) in boxes[level]:
-                    inside |= (x > x0) & (x < x1) & (y > y0) & (y < y1)
+            def in_boxes(*args: Any) -> np.ndarray:
+                *centres, level = args
+                inside = np.zeros(np.shape(centres[0]), dtype=bool)
+                for box in boxes[level]:
+                    within = np.ones(np.shape(centres[0]), dtype=bool)
+                    for c, (lower, upper) in zip(centres, box, strict=True):
+                        within &= (c > lower) & (c < upper)
+                    inside |= within
                 return inside
 
             function = in_boxes
@@ -204,16 +254,14 @@ class PatchGrid:
     @classmethod
     def from_edges(
         cls,
-        x_edges: Sequence[float] | np.ndarray,
-        y_edges: Sequence[float] | np.ndarray,
-        *,
+        *edges: Sequence[float] | np.ndarray,
         geometry: Geometry = "cartesian",
-        boundaries: tuple[AxisBoundary, AxisBoundary] = ("dirichlet", "dirichlet"),
+        boundaries: Sequence[AxisBoundary] | None = None,
         max_levels: int = 5,
         buffer: int = 1,
         efficiency: float = 0.8,
     ) -> PatchGrid:
-        """Patches about as fine as the tensor grid of these edges.
+        """Patches about as fine as the tensor grid of these edges (one array per axis).
 
         The finest level has the tensor grid's smallest spacing (or finer, along an axis
         with fewer cells than the levels need), the base up to ``max_levels`` levels
@@ -226,18 +274,24 @@ class PatchGrid:
         there. For comparing the two grids on one problem. The edges are in metres, or
         astropy Quantities or strings such as ``"[0, 1, 2] cm"``.
         """
-        edges = [
-            np.asarray(to_array(x_edges, "m", "x_edges"), dtype=float),
-            np.asarray(to_array(y_edges, "m", "y_edges"), dtype=float),
+        ndim = len(edges)
+        if not 1 <= ndim <= 3:
+            raise ValueError("one to three arrays of cell edges")
+        axes = range(ndim)
+        edges_m = [
+            np.asarray(to_array(e, "m", name), dtype=float)
+            for e, name in zip(edges, _EDGE_NAMES, strict=False)
         ]
-        for axis_edges in edges:
+        for axis_edges in edges_m:
             if axis_edges.ndim != 1 or axis_edges.size < 2:
                 raise ValueError("cell edges must be 1D, at least two")
             if np.any(np.diff(axis_edges) <= 0.0):
                 raise ValueError("cell edges must be increasing")
-        spacing = [np.diff(e) for e in edges]
+        if boundaries is None:
+            boundaries = ("dirichlet",) * ndim
+        spacing = [np.diff(e) for e in edges_m]
         h_min = [float(s.min()) for s in spacing]
-        lengths = [float(e[-1] - e[0]) for e in edges]
+        lengths = [float(e[-1] - e[0]) for e in edges_m]
         finest_cells = [length / h for length, h in zip(lengths, h_min, strict=True)]
         spread = max(float(s.max()) / h for s, h in zip(spacing, h_min, strict=True))
         levels = int(min(max_levels, np.floor(np.log2(spread) + 1e-9)))
@@ -252,27 +306,27 @@ class PatchGrid:
                 if abs(base - round(base)) > 1e-6:
                     break
                 shape.append(round(base))
-            if len(shape) == 2 or levels == 0:
+            if len(shape) == ndim or levels == 0:
                 break
             levels -= 1
-        if len(shape) != 2:
+        if len(shape) != ndim:
             raise ValueError(
                 "the edges' length is not a whole number of their smallest spacing"
             )
 
         from patchwork import AMRHierarchy
 
-        periodic = (boundaries[0] == "periodic", boundaries[1] == "periodic")
-        bounds = ((edges[0][0], edges[0][-1]), (edges[1][0], edges[1][-1]))
+        periodic = tuple(boundary == "periodic" for boundary in boundaries)
+        bounds = tuple((e[0], e[-1]) for e in edges_m)
         hierarchy = AMRHierarchy(
-            (shape[0], shape[1]), bounds, periodic=periodic, geometry=geometry
+            tuple(shape), bounds, periodic=periodic, geometry=geometry
         )
         uniform = [float(s.max()) <= float(s.min()) * (1.0 + 1e-6) for s in spacing]
         # a uniform axis: every cell at least as fine as its spacing
         min_level = max(
             (
                 int(np.ceil(np.log2(hierarchy.spacing(0)[axis] / h_min[axis]) - 1e-9))
-                for axis in (0, 1)
+                for axis in axes
                 if uniform[axis]
             ),
             default=0,
@@ -280,17 +334,19 @@ class PatchGrid:
         if levels:
             tags = {}
             for level in range(levels):
-                shape_l = hierarchy.level_shape(level)
+                shape_l = tuple(hierarchy.level_shape(level))
                 need = np.full(shape_l, level < min_level)
-                stretched = [axis for axis in (0, 1) if not uniform[axis]]
+                stretched = [axis for axis in axes if not uniform[axis]]
                 if stretched:
                     fine = np.ones(shape_l, dtype=bool)
                     for axis in stretched:
                         h = hierarchy.spacing(level)[axis]
-                        lower = edges[axis][0] + h * np.arange(shape_l[axis])
-                        finest = _min_overlapping(edges[axis], lower, lower + h)
+                        lower = edges_m[axis][0] + h * np.arange(shape_l[axis])
+                        finest = _min_overlapping(edges_m[axis], lower, lower + h)
                         row = h > finest * (1.0 + 1e-9)
-                        fine &= row[:, None] if axis == 0 else row[None, :]
+                        along = [1] * ndim
+                        along[axis] = row.size
+                        fine &= row.reshape(along)
                     need |= fine
                 tags[level] = need
             hierarchy = hierarchy.regrid(tags, buffer=buffer, efficiency=efficiency)
@@ -321,11 +377,11 @@ class PatchGrid:
             # for one more level
             keep = (level_of > level) | (hot & (level_of == level))
             scale = ratio ** (level_of[keep] - level)
-            tags[level][index[keep, 0] // scale, index[keep, 1] // scale] = True
+            tags[level][tuple((index[keep] // scale[:, None]).T)] = True
         if not levels:
             return self
         refined = hierarchy.regrid(tags, buffer=buffer, efficiency=efficiency)
-        return PatchGrid(refined, boundaries=self.boundaries)  # type: ignore[arg-type]
+        return PatchGrid(refined, boundaries=self.boundaries)
 
     # --- the CellGrid interface ----------------------------------------------------
 
@@ -340,9 +396,9 @@ class PatchGrid:
         return bool(self.hierarchy.on_axis)
 
     @property
-    def coordinate_names(self) -> tuple[str, str]:
-        """``("x", "y")`` or ``("r", "z")``."""
-        return ("r", "z") if self.cylindrical else ("x", "y")
+    def coordinate_names(self) -> tuple[str, ...]:
+        """``("r", "z")`` in r–z, else ``("x", "y", "z")`` up to the dimension."""
+        return ("r", "z") if self.cylindrical else ("x", "y", "z")[: self.ndim]
 
     @property
     def dims(self) -> tuple[str, ...]:
@@ -355,16 +411,16 @@ class PatchGrid:
         return int(self.hierarchy.max_level) + 1
 
     def cell_field(self, value: CellField, dtype: Any = float) -> np.ndarray:
-        """A `CellField` evaluated on the cell centres, shape ``(n,)``."""
+        """A `CellField` (a function of the centres' coordinates) on the cells, ``(n,)``."""
         if callable(value):
-            result = np.asarray(value(self.xx, self.yy), dtype=dtype)
+            result = np.asarray(value(*self.centres.T), dtype=dtype)
         else:
             result = np.asarray(value, dtype=dtype)
         return np.broadcast_to(result, self.shape).copy()
 
     def mask(self, shape: Any) -> np.ndarray:
         """The cells whose centre a shape (anything with ``contains_points``) contains."""
-        inside = shape.contains_points(np.stack([self.xx, self.yy]))
+        inside = shape.contains_points(np.ascontiguousarray(self.centres.T))
         if hasattr(inside, "get"):
             inside = inside.get()
         return np.asarray(inside, dtype=bool).reshape(self.shape)
@@ -381,14 +437,15 @@ class PatchGrid:
         face_coefficient: np.ndarray | None = None,
         active: np.ndarray | None = None,
     ) -> sp.csr_matrix:
-        """The curl-curl of the normal field, integrated over the cells (symmetric).
+        """The curl-curl of the normal field, integrated over the cells (symmetric, 2D).
 
         As `CellGrid.curl_curl`: ``face_coefficient`` scales each face by the mean
         of its two cells; with ``active`` the other cells are a body held at 0 with its
         surface on their faces, and their rows and columns are zero.
         """
+        operator = self._cell_operator()
         if face_coefficient is None and active is None:
-            return self._operator.stiffness.copy()
+            return operator.stiffness.copy()
         from patchwork import CellOperator, cell_body
 
         live = (
@@ -406,7 +463,7 @@ class PatchGrid:
             self.hierarchy,
             diffusion=np.where(live, mu, 1.0),
             component=self._component,
-            faces=self._faces,
+            faces=self._face_conditions(),
             embedded=bodies,
             mean="arithmetic",
             cells=self.cells,
@@ -415,11 +472,11 @@ class PatchGrid:
         return operator.stiffness
 
     def curl(self, a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """The in-plane curl of the normal field ``a`` on the cell centres.
+        """The in-plane curl of the normal field ``a`` on the cell centres (2D).
 
         ``(d_y a, -d_x a)`` in the cut; ``(-d_z a, (1 / r) d(r a) / dr)`` in r–z.
         """
-        result = self._operator.curl(np.asarray(a).reshape(self.shape))
+        result = self._cell_operator().curl(np.asarray(a).reshape(self.shape))
         return result[:, 0], result[:, 1]
 
     def net_current(self, residual: np.ndarray, region: np.ndarray) -> Any:
@@ -433,7 +490,7 @@ class PatchGrid:
         """
         inside = np.asarray(inside, dtype=bool)
         result = np.zeros(self.size, dtype=bool)
-        for axis in (0, 1):
+        for axis in range(self.ndim):
             faces = self.cells.faces(axis)
             low, high = faces["low"], faces["high"]
             crossing = inside[low] != inside[high]
@@ -456,59 +513,63 @@ class PatchGrid:
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The coarser cell of faces between levels, its neighbours and the offset.
 
-        As `TransportFaces` has them: ``coarse_side``, ``coarse_neighbours``
+        As `TransportFaces` has them, along each axis of the face (none in 1D, one in
+        2D, two in 3D, in increasing order): ``coarse_side``, ``coarse_neighbours``
         (the leaf cells of the coarser one's size next to it along the face, on the
         finest lattice; periodic axes wrap) and ``coarse_offset``.
         """
         cells = self.cells
+        tangential = [a for a in range(self.ndim) if a != axis]
         span_low, span_high = cells.span[low], cells.span[high]
         side = np.where(
             span_low > span_high, 0, np.where(span_high > span_low, 1, -1)
         ).astype(int)
-        neighbours = np.full((low.size, 2), -1, dtype=int)
-        offset = np.zeros(low.size)
+        neighbours = np.full((low.size, len(tangential), 2), -1, dtype=int)
+        offset = np.zeros((low.size, len(tangential)))
         mixed = np.flatnonzero(side >= 0)
         if not mixed.size:
             return side, neighbours, offset
+        start = np.asarray(start).reshape(low.size, -1)
+        count = np.asarray(count).reshape(low.size, -1)
         coarse = np.where(side[mixed] == 0, low[mixed], high[mixed])
-        other = 1 - axis
         span = cells.span[coarse]
         lattice = cells.lattice[coarse]
-        middle = start[mixed] + 0.5 * count[mixed]
-        offset[mixed] = (middle - (lattice[:, other] + 0.5 * span)) / span
-        size = cells.owner.shape[other]
-        for column, sign in enumerate((-1, 1)):
-            spot = lattice.copy()
-            spot[:, other] += sign * span
-            if self.hierarchy.periodic[other]:
-                spot[:, other] %= size
-            inside = (spot[:, other] >= 0) & (spot[:, other] < size)
-            found = np.full(coarse.size, -1, dtype=int)
-            found[inside] = cells.owner[tuple(spot[inside].T)]
-            valid = found >= 0
-            valid[valid] &= (cells.span[found[valid]] == span[valid]) & np.all(
-                cells.lattice[found[valid]] == spot[valid], axis=1
-            )
-            neighbours[mixed, column] = np.where(valid, found, -1)
+        for k, other in enumerate(tangential):
+            middle = start[mixed, k] + 0.5 * count[mixed, k]
+            offset[mixed, k] = (middle - (lattice[:, other] + 0.5 * span)) / span
+            size = cells.owner.shape[other]
+            for column, sign in enumerate((-1, 1)):
+                spot = lattice.copy()
+                spot[:, other] += sign * span
+                if self.hierarchy.periodic[other]:
+                    spot[:, other] %= size
+                inside = (spot[:, other] >= 0) & (spot[:, other] < size)
+                found = np.full(coarse.size, -1, dtype=int)
+                found[inside] = cells.owner[tuple(spot[inside].T)]
+                valid = found >= 0
+                valid[valid] &= (cells.span[found[valid]] == span[valid]) & np.all(
+                    cells.lattice[found[valid]] == spot[valid], axis=1
+                )
+                neighbours[mixed, k, column] = np.where(valid, found, -1)
         return side, neighbours, offset
 
     def transport_faces(self) -> TransportFaces:
         """The faces of the leaf cells for finite-volume transport, across levels too.
 
-        Between two leaf cells of different levels each face is as long as the finer
-        cell's side (patchwork's `patchwork.CompositeCells.faces`): one flux
-        per face, which the coarse cell sums over its faces on that side, is what
-        patchwork's refluxing (`patchwork.FluxRegister`) restores after an
+        Between two leaf cells of different levels each face is as large as the finer
+        cell's side (patchwork's `patchwork.CompositeCells.faces`; a rectangle in 3D):
+        one flux per face, which the coarse cell sums over its faces on that side, is
+        what patchwork's refluxing (`patchwork.FluxRegister`) restores after an
         explicit step; a scheme that takes these faces has it from the start. Their
         ``coarse_side``, ``coarse_neighbours`` and ``coarse_offset`` (see
         `TransportFaces`) locate the coarse value along the face.
         """
         cells = self.cells
-        centres = np.stack([self.x, self.y], axis=1)
-        (x0, x1), (y0, y1) = self.hierarchy.bounds
-        length = (x1 - x0, y1 - y0)
+        centres = self.centres
         interior, boundary = [], []
-        for axis in (0, 1):
+        for axis in range(self.ndim):
+            lower, upper = self.hierarchy.bounds[axis]
+            length = upper - lower
             faces = cells.faces(axis)
             low, high = faces["low"], faces["high"]
             area, position, _ = cells.face_metric(
@@ -517,9 +578,7 @@ class PatchGrid:
             delta_low = position - centres[low, axis]
             delta_high = centres[high, axis] - position
             # across a periodic seam the face is at the upper edge
-            delta_high = np.where(
-                delta_high < 0.0, delta_high + length[axis], delta_high
-            )
+            delta_high = np.where(delta_high < 0.0, delta_high + length, delta_high)
             interior.append(
                 (
                     low,
@@ -550,14 +609,13 @@ class PatchGrid:
             )
         return TransportFaces.concatenate(interior, boundary)
 
-    def locate(self, x: float, y: float) -> int:
-        """The leaf cell containing the point ``(x, y)`` (-1 outside the domain)."""
-        return int(self.cells.locate(np.array([[x], [y]], dtype=float))[0])
+    def locate(self, *point: float) -> int:
+        """The leaf cell containing a point (-1 outside the domain)."""
+        return int(self.cells.locate(np.array(point, dtype=float)[:, None])[0])
 
     def coordinates(self) -> dict[str, tuple[str, np.ndarray, dict[str, str]]]:
         """The cell-centre coordinates as xarray coordinate entries along ``cell``."""
-        first, second = self.coordinate_names
         return {
-            first: ("cell", self.x, {"long_name": first, "units": "m"}),
-            second: ("cell", self.y, {"long_name": second, "units": "m"}),
+            name: ("cell", self.centres[:, k], {"long_name": name, "units": "m"})
+            for k, name in enumerate(self.coordinate_names)
         }

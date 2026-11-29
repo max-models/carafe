@@ -404,6 +404,6 @@ def test_the_wind_efficiency_from_the_gas_dynamics_matches_its_deficit() -> None
         assert zero_d == pytest.approx(deficit, rel=1e-12)
     # the gas: the target emits the flux into argon at the filling pressure
     model = gas(fluxes[0])
-    assert model.boundaries["left"].metal_flux == fluxes[0]
-    assert model.boundaries["right"].pressure == magnetron.pressure
-    assert model.length == magnetron.region_height
+    assert model.boundaries["x_lower"].metal_flux == fluxes[0]
+    assert model.boundaries["x_upper"].pressure == magnetron.pressure
+    assert model.hierarchy.bounds[0][1] == magnetron.region_height

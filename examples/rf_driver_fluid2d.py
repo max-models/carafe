@@ -2,7 +2,7 @@
 
 The BUG driver in r–z as a 2D fluid heated by its inductive field.
 
-Step R3.3 of the RF-driver plan: :class:`carafe.spatial.Fluid2D`, the driver plasma as
+Step R3.3 of the RF-driver plan: :class:`carafe.spatial.Fluid`, the driver plasma as
 a multi-species fluid (electrons, H+, H2+ and H3+ in a fixed H2 and H background at
 0.3 Pa), on the cells of the r–z field of :mod:`examples.rf_driver_rz` (six coil turns at
 1 MHz, the backplates as conductors). The ions have inertia and a constant mean free path,
@@ -46,7 +46,7 @@ from carafe.spatial import (
     CellGrid,
     Conductor,
     DriverCoupling,
-    Fluid2D,
+    Fluid,
     InductiveField2D,
     PlasmaProfile,
     PlasmaRegion,
@@ -125,7 +125,7 @@ species = [FluidSpecies(s, 1.0) for s in driver.species if s.name == "e"] + [
 ]
 inside = REGION.mask(grid)
 volume = np.pi * DRIVER_RADIUS**2 * DRIVER_END
-fluid = Fluid2D(
+fluid = Fluid(
     grid,
     species,
     driver.reactions,

@@ -34,7 +34,7 @@ Plasma, in one of two forms:
   The RF Lorentz force in this equation, ``F_L = -e u_in-plane x B`` of the in-plane
   electron drift, is zero here (the drift is far slower than ``u``); the in-plane force
   the RF motion feels, ``-(e/2) Re(u x B*)``, is `InductiveSolution.lorentz_force`,
-  which `carafe.spatial.fluid.Fluid2D` takes.
+  which `carafe.spatial.fluid.Fluid` takes.
 
 The electron density, temperature and collision frequency are prescribed; a
 `carafe.spatial.regions.PlasmaRegion` sets the density to zero outside the
@@ -427,7 +427,7 @@ class InductiveField2D:
             ``A_phi``); default ``"cartesian"``, or the grid's.
         electron_drift: The in-plane electron velocity for the RF Lorentz force in the
             momentum balance; not implemented (the drift of
-            `carafe.spatial.fluid.Fluid2D` is far slower than ``u``).
+            `carafe.spatial.fluid.Fluid` is far slower than ``u``).
         grid: A grid instead of the edges, e.g. a
             `carafe.spatial.patches.PatchGrid` (its geometry and
             boundaries are the model's).

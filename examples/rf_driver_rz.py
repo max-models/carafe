@@ -27,7 +27,7 @@ numbers with about a third of the cells; one more level where the cold plasma ab
 (:meth:`~carafe.spatial.PatchGrid.refined_where`) shows the skin layer resolved.
 
 Still missing for the paper's model: the RF Lorentz force, which pushes the plasma off
-the coil (it needs the in-plane electron flux of ``Fluid2D``), the plasma and neutral
+the coil (it needs the in-plane electron flux of ``Fluid``), the plasma and neutral
 fluids themselves (here the plasma's shape is prescribed), and real hydrogen rates (the
 global model's are placeholders). The electrons' no-slip edge is an assumption, and the
 geometry is read off a figure.

@@ -18,8 +18,6 @@ from carafe.gasdynamics import (
     GasDynamics,
     IonExchange,
     VolumeSource,
-    _cyclic_thomas,
-    _thomas,
     binary_diffusion,
 )
 
@@ -74,37 +72,17 @@ def exact_riemann(x, t, gamma, left, right, x0):
     return out
 
 
-def box(cells=40, cells_y=1, **settings) -> GasDynamics:
-    """A periodic box of argon and titanium."""
-    defaults = {
-        "length": 0.01,
-        "cells": cells,
-        "cells_y": cells_y,
-        "width": 0.01,
-        "boundaries": {"left": Boundary.periodic(), "right": Boundary.periodic()},
-    }
-    return GasDynamics(**{**defaults, **settings})
+def box(cells=40, cells_y=None, length=0.01, width=0.01, **settings) -> GasDynamics:
+    """A periodic box of argon and titanium (1D, or 2D with ``cells_y``)."""
+    periodic = (True,) if cells_y is None else (True, True)
+    return GasDynamics.uniform(
+        length, cells, cells_y=cells_y, width=width, periodic=periodic, **settings
+    )
 
 
-# -- the linear solvers -------------------------------------------------------------------
-
-
-def test_tridiagonal_solvers_match_a_dense_solve() -> None:
-    rng = np.random.default_rng(1)
-    n, m = 9, 3
-    lower, upper = rng.random((n, m)) * -0.3, rng.random((n, m)) * -0.3
-    diag = 1.0 + rng.random((n, m))
-    rhs = rng.random((n, m))
-    for cyclic in (False, True):
-        solved = (_cyclic_thomas if cyclic else _thomas)(lower, diag, upper, rhs)
-        for column in range(m):
-            matrix = np.diag(diag[:, column])
-            matrix += np.diag(lower[1:, column], -1) + np.diag(upper[:-1, column], 1)
-            if cyclic:
-                matrix[0, -1] = lower[0, column]
-                matrix[-1, 0] = upper[-1, column]
-            expected = np.linalg.solve(matrix, rhs[:, column])
-            assert solved[:, column] == pytest.approx(expected, rel=1e-12)
+def centres(length: float, cells: int) -> np.ndarray:
+    """The cell centres of a uniform axis from 0."""
+    return (np.arange(cells) + 0.5) * length / cells
 
 
 def test_binary_diffusion_is_the_hard_sphere_self_diffusion_for_equal_atoms() -> None:
@@ -123,21 +101,22 @@ def test_binary_diffusion_is_the_hard_sphere_self_diffusion_for_equal_atoms() ->
 
 
 def sod(cells: int, limiter: str = "vanleer") -> tuple[GasDynamics, np.ndarray]:
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         1.0,
         cells,
         gamma=1.4,
         gas_mass=1.0,
         metal_mass=1.0,
         limiter=limiter,
-        boundaries={"left": Boundary.outflow(), "right": Boundary.outflow()},
+        boundaries={"x_lower": Boundary.outflow(), "x_upper": Boundary.outflow()},
     )
-    left = model.x < 0.5
+    x = centres(1.0, cells)
+    left = x < 0.5
     rho = np.where(left, 1.0, 0.125)
     p = np.where(left, 1.0, 0.1)
     model.set_state(0.9 * rho, 0.1 * rho, pressure=p)
     model.run(0.2)
-    exact = exact_riemann(model.x, 0.2, 1.4, (1.0, 0.0, 1.0), (0.125, 0.0, 0.1), 0.5)
+    exact = exact_riemann(x, 0.2, 1.4, (1.0, 0.0, 1.0), (0.125, 0.0, 0.1), 0.5)
     return model, exact
 
 
@@ -146,10 +125,10 @@ def test_sod_shock_tube_matches_the_exact_riemann_solution() -> None:
     for cells in (100, 200, 400):
         model, exact = sod(cells)
         state = model.state()
-        density = state.gas_density[:, 0] + state.metal_density[:, 0]
+        density = state.gas_density + state.metal_density
         errors.append(np.mean(np.abs(density - exact[0])))
-        assert np.mean(np.abs(state.u[:, 0] - exact[1])) < 0.05
-        assert np.mean(np.abs(state.pressure[:, 0] - exact[2])) < 0.02
+        assert np.mean(np.abs(state.u - exact[1])) < 0.05
+        assert np.mean(np.abs(state.pressure - exact[2])) < 0.02
     assert errors[-1] < 2.0e-3
     # first order across the discontinuities, as for any shock-capturing scheme
     assert errors[0] / errors[-1] > 2.4
@@ -167,10 +146,9 @@ def test_the_species_split_is_passive() -> None:
 def test_a_species_contact_moves_with_the_gas_and_leaves_u_and_p_alone() -> None:
     """A jump in the composition at uniform velocity and pressure is a contact: it is
     carried at the gas velocity, and the velocity and the pressure stay uniform."""
-    model = box(
-        200, length=1.0, width=1.0, gas_mass=1.0, metal_mass=4.0, limiter="minmod"
-    )
-    inside = (model.x > 0.2) & (model.x < 0.5)
+    model = box(200, length=1.0, gas_mass=1.0, metal_mass=4.0, limiter="minmod")
+    x = centres(1.0, 200)
+    inside = (x > 0.2) & (x < 0.5)
     model.set_state(
         np.where(inside, 0.2, 1.0), np.where(inside, 0.8, 0.0), u=1.0, pressure=1.0
     )
@@ -178,9 +156,9 @@ def test_a_species_contact_moves_with_the_gas_and_leaves_u_and_p_alone() -> None
     state = model.state()
     assert state.u == pytest.approx(1.0, abs=1e-9)
     assert state.pressure == pytest.approx(1.0, abs=1e-9)
-    metal = state.metal_density[:, 0]
+    metal = state.metal_density
     assert metal.min() > -1e-9 and metal.max() < 0.8 + 1e-9
-    centroid = np.sum(metal * model.x) / np.sum(metal)
+    centroid = np.sum(metal * x) / np.sum(metal)
     assert centroid == pytest.approx(0.35 + 0.25, abs=2e-3)
 
 
@@ -192,20 +170,19 @@ def test_smooth_waves_converge_at_second_order(limiter: str, order: float) -> No
     errors = []
     sizes = (16, 32, 64)
     for cells in sizes:
-        model = GasDynamics(
-            1.0,
+        model = box(
             cells,
+            length=1.0,
             gamma=5.0 / 3.0,
             gas_mass=1.0,
             metal_mass=1.0,
             limiter=limiter,
             cfl=0.2,
-            boundaries={"left": Boundary.periodic(), "right": Boundary.periodic()},
         )
-        rho = 1.0 + 0.2 * np.sin(2.0 * np.pi * model.x)
+        rho = 1.0 + 0.2 * np.sin(2.0 * np.pi * centres(1.0, cells))
         model.set_state(rho, 0.0, u=1.0, pressure=1.0)
         model.run(1.0)
-        errors.append(np.mean(np.abs(model.state().gas_density[:, 0] - rho)))
+        errors.append(np.mean(np.abs(model.state().gas_density - rho)))
     rates = np.log2(np.array(errors[:-1]) / np.array(errors[1:]))
     assert rates[-1] > order, (limiter, errors, rates)
 
@@ -213,10 +190,10 @@ def test_smooth_waves_converge_at_second_order(limiter: str, order: float) -> No
 # -- uniform states and conservation ------------------------------------------------------
 
 
-@pytest.mark.parametrize("cells_y", [1, 6])
-def test_a_uniform_state_stays_uniform(cells_y: int) -> None:
+@pytest.mark.parametrize("cells_y", [None, 6])
+def test_a_uniform_state_stays_uniform(cells_y: int | None) -> None:
     """Walls and a reservoir at the state's own temperature and pressure change nothing."""
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         0.01,
         24,
         cells_y=cells_y,
@@ -224,18 +201,19 @@ def test_a_uniform_state_stays_uniform(cells_y: int) -> None:
         diffusion=3.0,
         thermal_conductivity=0.1,
         boundaries={
-            "left": Boundary.wall(T0, accommodation=1.0),
-            "right": Boundary.inflow(P0, T0),
+            "x_lower": Boundary.wall(T0, accommodation=1.0),
+            "x_upper": Boundary.inflow(P0, T0),
         },
     )
     model.set_uniform(P0, T0)
-    before = model._u.copy()
+    before = model.state()
     for _ in range(60):
         model.step()
-    assert model._u == pytest.approx(
-        before, rel=1e-12, abs=1e-12 * np.abs(before).max()
-    )
     state = model.state()
+    for name in ("gas_density", "metal_density"):
+        assert getattr(state, name) == pytest.approx(
+            getattr(before, name), rel=1e-12, abs=1e-12 * before.gas_density.max()
+        )
     assert np.max(np.abs(state.pressure - P0)) < 1e-12 * P0
     assert np.max(np.abs(state.temperature - T0)) < 1e-11 * T0
     assert np.max(np.abs(state.u)) + np.max(np.abs(state.v)) < 1e-9
@@ -251,8 +229,8 @@ def conserved_change(
     return {k: end[k] - start[k] for k in end}, dict(model.budget)
 
 
-@pytest.mark.parametrize("cells_y", [1, 8])
-def test_periodic_boxes_conserve_mass_momentum_and_energy(cells_y: int) -> None:
+@pytest.mark.parametrize("cells_y", [None, 8])
+def test_periodic_boxes_conserve_mass_momentum_and_energy(cells_y: int | None) -> None:
     model = box(
         32,
         cells_y,
@@ -260,20 +238,23 @@ def test_periodic_boxes_conserve_mass_momentum_and_energy(cells_y: int) -> None:
         thermal_conductivity=lambda t: 0.05 * t / T0,
         limiter="mc",
     )
-    x, y = np.meshgrid(model.x, model.y, indexing="ij")
-    phase = 2 * np.pi * x / model.length
-    gas = (
-        1e-6
-        * (1.0 + 0.3 * np.sin(phase))
-        * (1.0 + 0.1 * np.cos(2 * np.pi * y / model.width))
-    )
-    metal = 3e-7 * (1.0 + 0.5 * np.cos(phase))
+
+    def phase(x):
+        return 2 * np.pi * x / 0.01
+
+    def gas(x, y=0.0):
+        return (
+            1e-6
+            * (1.0 + 0.3 * np.sin(phase(x)))
+            * (1.0 + 0.1 * np.cos(2 * np.pi * y / 0.01))
+        )
+
     model.set_state(
         gas,
-        metal,
-        u=30.0 + 20.0 * np.sin(phase),
-        v=15.0 * np.cos(phase),
-        pressure=P0 * (1 + 0.1 * np.cos(phase)),
+        lambda x, *_: 3e-7 * (1.0 + 0.5 * np.cos(phase(x))),
+        u=lambda x, *_: 30.0 + 20.0 * np.sin(phase(x)),
+        v=lambda x, *_: 15.0 * np.cos(phase(x)),
+        pressure=lambda x, *_: P0 * (1 + 0.1 * np.cos(phase(x))),
     )
     change, budget = conserved_change(model, 80)
     scale = model.totals()
@@ -289,7 +270,7 @@ def test_periodic_boxes_conserve_mass_momentum_and_energy(cells_y: int) -> None:
 def test_boundaries_and_sources_account_for_every_change() -> None:
     """With emitting, sticking and heat-exchanging walls, an inflow and volume terms, the
     change of the totals is exactly what the budget says the boundaries and sources brought."""
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         0.01,
         30,
         cells_y=4,
@@ -297,7 +278,7 @@ def test_boundaries_and_sources_account_for_every_change() -> None:
         diffusion=2.0,
         thermal_conductivity=0.05,
         boundaries={
-            "left": Boundary.wall(
+            "x_lower": Boundary.wall(
                 500.0,
                 accommodation=0.7,
                 gas_return_flux=np.array([1e21, 2e21, 3e21, 1e21]),
@@ -305,7 +286,7 @@ def test_boundaries_and_sources_account_for_every_change() -> None:
                 metal_energy=5.0,
                 metal_sticking=0.3,
             ),
-            "right": Boundary.inflow(P0, T0),
+            "x_upper": Boundary.inflow(P0, T0),
         },
     )
     model.set_uniform(P0, T0, metal_fraction=0.05)
@@ -372,8 +353,7 @@ def test_a_volume_source_creates_atoms_with_their_energy() -> None:
     model.sources.append(VolumeSource("metal", 1e23, temperature=2000.0))
     model.run(1e-4)
     after = model.totals()
-    volume = model.length * model.width
-    created = 1e23 * 1e-4 * volume
+    created = 1e23 * 1e-4 * 0.01  # per m^2 of the 1D box
     assert after["metal"] - before["metal"] == pytest.approx(
         created * model.masses["metal"], rel=1e-9
     )
@@ -386,32 +366,31 @@ def test_a_volume_source_creates_atoms_with_their_energy() -> None:
 
 
 def closed_box(**wall) -> GasDynamics:
-    model = GasDynamics(
+    return GasDynamics.uniform(
         0.01,
         40,
-        boundaries={"left": Boundary.wall(**wall), "right": Boundary.wall(**wall)},
+        boundaries={"x_lower": Boundary.wall(**wall), "x_upper": Boundary.wall(**wall)},
     )
-    return model
 
 
 def test_an_emitting_wall_brings_the_mass_and_energy_of_its_flux() -> None:
     flux, energy_ev = 5e22, 6.0
     model = closed_box(metal_flux=flux, metal_energy=energy_ev)
-    model.boundaries["right"] = Boundary.wall()
+    model.boundaries["x_upper"] = Boundary.wall()
     model.set_uniform(P0, T0)
     before = model.totals()
     model.run(2e-5)
     after = model.totals()
     assert after["metal"] - before["metal"] == pytest.approx(
-        flux * 2e-5 * model.masses["metal"] * model.width, rel=1e-9
+        flux * 2e-5 * model.masses["metal"], rel=1e-9
     )
     assert after["energy"] - before["energy"] == pytest.approx(
-        flux * 2e-5 * energy_ev * ELEMENTARY_CHARGE * model.width, rel=1e-9
+        flux * 2e-5 * energy_ev * ELEMENTARY_CHARGE, rel=1e-9
     )
     # the wind pushes the gas away from the wall (later the gas strikes the far wall and the
     # net momentum of the closed box reverses, so look at an early time)
     early = closed_box(metal_flux=flux, metal_energy=energy_ev)
-    early.boundaries["right"] = Boundary.wall()
+    early.boundaries["x_upper"] = Boundary.wall()
     early.set_uniform(P0, T0)
     early.run(1e-6)
     assert early.totals()["momentum_x"] > 0.0
@@ -431,28 +410,28 @@ def test_a_hot_wall_heats_the_gas_at_the_free_molecular_rate_and_relaxes_to_its_
     )  # two walls
     start = model.totals()["energy"]
     model.run(2e-7)
-    rate = (model.totals()["energy"] - start) / model.time / model.width
+    rate = (model.totals()["energy"] - start) / model.time
     assert rate == pytest.approx(expected_power, rel=0.05)
     model.run(3e-3)
     assert model.state().temperature.mean() == pytest.approx(t_wall, rel=1e-3)
 
 
 def test_a_sticking_wall_takes_the_metal_at_the_free_molecular_flux() -> None:
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         0.01,
         40,
         boundaries={
-            "left": Boundary.wall(metal_sticking=1.0),
-            "right": Boundary.wall(),
+            "x_lower": Boundary.wall(metal_sticking=1.0),
+            "x_upper": Boundary.wall(),
         },
     )
     model.set_uniform(P0, T0, metal_fraction=0.2)
-    n_metal = model.state().metal_number[0, 0]
+    n_metal = model.state().metal_number[0]
     thermal = np.sqrt(8 * BOLTZMANN * T0 / (np.pi * model.masses["metal"]))
     expected = -n_metal * thermal / 4 * model.masses["metal"]  # kg per m^2 and s
     start = model.totals()["metal"]
     model.run(1e-7)
-    rate = (model.totals()["metal"] - start) / model.time / model.width
+    rate = (model.totals()["metal"] - start) / model.time
     assert rate == pytest.approx(expected, rel=0.02)
 
 
@@ -461,12 +440,12 @@ def test_the_return_of_the_ions_replaces_what_the_plasma_ionizes() -> None:
     the gas: the loss per volume times the length equals the flux from the wall."""
     length = 0.01
     sink = 2e21 / length
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         length,
         40,
         boundaries={
-            "left": Boundary.wall(T0, gas_return_flux=2e21),
-            "right": Boundary.wall(T0),
+            "x_lower": Boundary.wall(T0, gas_return_flux=2e21),
+            "x_upper": Boundary.wall(T0),
         },
     )
     model.set_uniform(P0, T0)
@@ -482,8 +461,9 @@ def test_the_return_of_the_ions_replaces_what_the_plasma_ionizes() -> None:
 def test_a_small_metal_perturbation_diffuses_at_the_diffusion_coefficient() -> None:
     d = 0.4
     model = box(64, diffusion=d)
-    eps, k = 1e-3, 2 * np.pi / model.length
-    fraction = eps * (1.0 + np.sin(k * model.x))
+    x = centres(0.01, 64)
+    eps, k = 1e-3, 2 * np.pi / 0.01
+    fraction = eps * (1.0 + np.sin(k * x))
     m_g, m_m = model.masses["gas"], model.masses["metal"]
     # uniform number density: the mass densities follow from the metal fraction
     n = P0 / (BOLTZMANN * T0)
@@ -494,10 +474,10 @@ def test_a_small_metal_perturbation_diffuses_at_the_diffusion_coefficient() -> N
     model.run(t_end)
     state = model.state()
     y = state.metal_density / (state.metal_density + state.gas_density)
-    amplitude = np.sum((y[:, 0] - y[:, 0].mean()) * np.sin(k * model.x)) * 2 / model.nx
+    amplitude = np.sum((y - y.mean()) * np.sin(k * x)) * 2 / x.size
     initial_y = metal / (metal + gas)
     initial_amplitude = (
-        np.sum((initial_y - initial_y.mean()) * np.sin(k * model.x)) * 2 / model.nx
+        np.sum((initial_y - initial_y.mean()) * np.sin(k * x)) * 2 / x.size
     )
     assert amplitude / initial_amplitude == pytest.approx(
         np.exp(-d * k**2 * t_end), rel=0.01
@@ -511,25 +491,23 @@ def test_the_steady_sputter_wind_into_argon_is_the_stefan_diffusion_profile() ->
     flux = (
         0.5 * n * d / length
     )  # Gamma L / (n D) = 0.5: a flux that makes a clear profile
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         length,
         50,
         diffusion=d,
         boundaries={
-            "left": Boundary.wall(
+            "x_lower": Boundary.wall(
                 T0,
                 metal_flux=flux,
                 metal_energy=2.0 * BOLTZMANN * T0 / ELEMENTARY_CHARGE,
             ),
-            "right": Boundary.inflow(P0, T0),
+            "x_upper": Boundary.inflow(P0, T0),
         },
     )
     model.set_uniform(P0, T0)
     model.run(4.0 * length**2 / d)
     state = model.state()
-    fraction = state.metal_density[:, 0] / (
-        state.metal_density[:, 0] + state.gas_density[:, 0]
-    )
+    fraction = state.metal_density / (state.metal_density + state.gas_density)
     expected = solve_ivp(
         lambda x, y: (
             -flux
@@ -543,7 +521,7 @@ def test_the_steady_sputter_wind_into_argon_is_the_stefan_diffusion_profile() ->
         dense_output=True,
         rtol=1e-10,
         atol=1e-14,
-    ).sol(model.x)[0]
+    ).sol(state.x)[0]
     assert fraction.max() > 0.2  # a real profile, not a trace
     assert np.max(np.abs(fraction - expected)) < 0.03 * fraction.max()
     # the argon does not flow through the wall: it is stationary in number, the gas leaves
@@ -558,16 +536,16 @@ def test_the_steady_sputter_wind_into_argon_is_the_stefan_diffusion_profile() ->
 
 
 def test_a_two_dimensional_gas_uniform_along_y_is_the_one_dimensional_gas() -> None:
-    def wall_case(cells_y: int) -> GasDynamics:
-        model = GasDynamics(
+    def wall_case(cells_y: int | None) -> GasDynamics:
+        model = GasDynamics.uniform(
             0.01,
             30,
             cells_y=cells_y,
             width=0.004,
             diffusion=1.0,
             boundaries={
-                "left": Boundary.wall(T0, metal_flux=3e21, gas_return_flux=1e21),
-                "right": Boundary.inflow(P0, T0),
+                "x_lower": Boundary.wall(T0, metal_flux=3e21, gas_return_flux=1e21),
+                "x_upper": Boundary.inflow(P0, T0),
             },
         )
         model.set_uniform(P0, T0)
@@ -576,11 +554,11 @@ def test_a_two_dimensional_gas_uniform_along_y_is_the_one_dimensional_gas() -> N
             model.step(2.0e-7)
         return model
 
-    one, two = wall_case(1), wall_case(8)
+    one, two = wall_case(None), wall_case(8)
     a, b = one.state(), two.state()
     for name in ("gas_density", "metal_density", "u", "pressure"):
         assert getattr(b, name)[:, 3] == pytest.approx(
-            getattr(a, name)[:, 0], rel=1e-10, abs=1e-12
+            getattr(a, name), rel=1e-10, abs=1e-12
         )
     assert np.max(np.abs(b.v)) < 1e-9
 
@@ -588,18 +566,17 @@ def test_a_two_dimensional_gas_uniform_along_y_is_the_one_dimensional_gas() -> N
 def test_a_two_dimensional_wave_is_advected_along_a_diagonal_at_second_order() -> None:
     errors = []
     for cells in (16, 32):
-        model = GasDynamics(
-            1.0,
+        model = box(
             cells,
+            cells,
+            length=1.0,
             width=1.0,
-            cells_y=cells,
             gas_mass=1.0,
             metal_mass=1.0,
             cfl=0.3,
             limiter="none",
-            boundaries={"left": Boundary.periodic(), "right": Boundary.periodic()},
         )
-        x, y = np.meshgrid(model.x, model.y, indexing="ij")
+        x, y = np.meshgrid(centres(1.0, cells), centres(1.0, cells), indexing="ij")
         rho = 1.0 + 0.2 * np.sin(2 * np.pi * (x + y))
         model.set_state(rho, 0.0, u=1.0, v=1.0, pressure=1.0)
         model.run(1.0)
@@ -614,15 +591,15 @@ def test_a_wind_from_a_patch_of_the_target_drives_a_lateral_flow() -> None:
     cells_y = 16
     flux = np.zeros(cells_y)
     flux[:4] = 4e22
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         0.01,
         20,
         cells_y=cells_y,
         width=0.02,
         diffusion=0.5,
         boundaries={
-            "left": Boundary.wall(T0, metal_flux=flux, metal_energy=8.0),
-            "right": Boundary.inflow(P0, T0),
+            "x_lower": Boundary.wall(T0, metal_flux=flux, metal_energy=8.0),
+            "x_upper": Boundary.inflow(P0, T0),
         },
     )
     model.set_uniform(P0, T0)
@@ -641,7 +618,7 @@ def test_a_wind_from_a_patch_of_the_target_drives_a_lateral_flow() -> None:
     model.run(2e-5)
     assert model.state().metal_number.sum(axis=0)[8:12].min() > 0.0
     # every metal atom is the emitted ones, less the ones that left through the reservoir
-    emitted = flux.sum() * model.dy * model.time * model.masses["metal"]
+    emitted = flux.sum() * (0.02 / cells_y) * model.time * model.masses["metal"]
     assert model.totals()["metal"] <= emitted * (1.0 + 1e-9)
     assert model.totals()["metal"] - model.budget["metal"] == pytest.approx(
         0.0, abs=1e-9 * emitted
@@ -653,8 +630,9 @@ def test_a_small_metal_perturbation_diffuses_along_y_at_the_diffusion_coefficien
 ):
     d = 0.4
     model = box(4, cells_y=48, diffusion=d)
-    eps, k = 1e-3, 2 * np.pi / model.width
-    fraction = eps * (1.0 + np.sin(k * model.y))[None, :] * np.ones((model.nx, 1))
+    y_axis = centres(0.01, 48)
+    eps, k = 1e-3, 2 * np.pi / 0.01
+    fraction = eps * (1.0 + np.sin(k * y_axis))[None, :] * np.ones((4, 1))
     n = P0 / (BOLTZMANN * T0)
     gas, metal = (
         n * (1.0 - fraction) * model.masses["gas"],
@@ -666,19 +644,25 @@ def test_a_small_metal_perturbation_diffuses_along_y_at_the_diffusion_coefficien
     state = model.state()
     y = state.metal_density / (state.metal_density + state.gas_density)
     y0 = metal / (metal + gas)  # the mass fraction, which is what diffuses
-    amplitude = np.sum((y[0] - y[0].mean()) * np.sin(k * model.y)) * 2 / model.ny
-    initial = np.sum((y0[0] - y0[0].mean()) * np.sin(k * model.y)) * 2 / model.ny
+    amplitude = np.sum((y[0] - y[0].mean()) * np.sin(k * y_axis)) * 2 / y_axis.size
+    initial = np.sum((y0[0] - y0[0].mean()) * np.sin(k * y_axis)) * 2 / y_axis.size
     assert amplitude / initial == pytest.approx(np.exp(-d * k**2 * t_end), rel=0.01)
 
 
 def test_invalid_input_is_rejected() -> None:
     with pytest.raises(ValueError):
-        GasDynamics(1.0, 1)
+        GasDynamics.uniform(1.0, 1)
     with pytest.raises(ValueError):
-        GasDynamics(1.0, 10, limiter="superbee")
-    with pytest.raises(ValueError):
-        GasDynamics(1.0, 10, boundaries={"left": Boundary.periodic()})
+        GasDynamics.uniform(1.0, 10, limiter="superbee")
+    with pytest.raises(ValueError, match="periodic faces"):
+        GasDynamics.uniform(
+            1.0, 10, periodic=(True,), boundaries={"x_lower": Boundary.wall()}
+        )
+    with pytest.raises(ValueError, match="periodic faces"):
+        GasDynamics.uniform(1.0, 10, cells_y=2, boundaries={"y_lower": Boundary.wall()})
     with pytest.raises(RuntimeError):
-        GasDynamics(1.0, 10).step()
+        GasDynamics.uniform(1.0, 10).step()
     with pytest.raises(ValueError):
         Boundary("magic")
+    with pytest.raises(ValueError):
+        Boundary("periodic")

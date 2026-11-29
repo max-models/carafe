@@ -1227,17 +1227,17 @@ def sputter_wind_gas(
         diameter = WIND_COLLISION_DIAMETER
         return np.asarray(binary_diffusion(ARGON_MASS, metal_mass, diameter, t, p))
 
-    model = GasDynamics(
+    model = GasDynamics.uniform(
         magnetron.region_height,
         cells,
         metal_mass=metal_mass,
         diffusion=diffusion,
         thermal_conductivity=WIND_GAS_CONDUCTIVITY,
         boundaries={
-            "left": Boundary.wall(
+            "x_lower": Boundary.wall(
                 temperature, metal_flux=flux, metal_energy=metal_energy
             ),
-            "right": Boundary.inflow(magnetron.pressure, temperature),
+            "x_upper": Boundary.inflow(magnetron.pressure, temperature),
         },
     )
     mean_speed = np.sqrt(8.0 * BOLTZMANN * temperature / (np.pi * ARGON_MASS))

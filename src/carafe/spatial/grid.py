@@ -111,15 +111,17 @@ class TransportFaces:
     axis of an r–z domain (no area) and periodic seams have no boundary face.
 
     Between leaf cells of different levels (a `carafe.spatial.PatchGrid`)
-    each face is as long as the finer cell's side, so a coarse cell has several faces
+    each face is as large as the finer cell's side, so a coarse cell has several faces
     on that side, and its centre is off the line through the finer centre normal to the
     face: ``coarse_side`` (per interior face: 0 if ``low`` is the coarser cell, 1 if
-    ``high`` is, -1 between cells of one size) marks these faces, ``coarse_neighbours``
-    are the coarser cell's neighbours of its own size along the face (below and above;
-    -1 where there is none) and ``coarse_offset`` the distance of the face's middle from
-    the coarser centre along the face, in the coarser cell's widths. A finite-volume
-    scheme interpolates the coarse value along the face to the face's middle with them
-    (a ghost value on the line of the finer centre). ``None`` on a tensor grid.
+    ``high`` is, -1 between cells of one size) marks these faces. Along each axis of the
+    face (``k`` of them: none in 1D, one in 2D, two in 3D, in increasing order)
+    ``coarse_neighbours``, ``(m, k, 2)``, are the coarser cell's neighbours of its own
+    size (below and above; -1 where there is none) and ``coarse_offset``, ``(m, k)``,
+    the distance of the face's middle from the coarser centre, in the coarser cell's
+    widths. A finite-volume scheme interpolates the coarse value along the face to the
+    face's middle with them (a ghost value on the line of the finer centre). ``None``
+    on a tensor grid.
     """
 
     low: np.ndarray
@@ -176,9 +178,11 @@ class TransportFaces:
             levels = {
                 "coarse_side": stack(interior, 6, int)[keep_inner],
                 "coarse_neighbours": np.concatenate(
-                    [np.asarray(p[7], dtype=int).reshape(-1, 2) for p in interior]
+                    [np.asarray(p[7], dtype=int) for p in interior]
                 )[keep_inner],
-                "coarse_offset": stack(interior, 8, float)[keep_inner],
+                "coarse_offset": np.concatenate(
+                    [np.asarray(p[8], dtype=float) for p in interior]
+                )[keep_inner],
             }
         return cls(
             *(a[keep_inner] for a in inner), *(a[keep_edge] for a in edge), **levels

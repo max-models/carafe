@@ -7,6 +7,37 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `GasDynamics` lives on a patchwork hierarchy: 1D, 2D or 3D, refined or not
+  (`GasDynamics(hierarchy, ...)`; `GasDynamics.uniform(length, cells, cells_y=, cells_z=,
+  periodic=)` builds the uniform grid). Three momentum components in any dimension, HLLC
+  along each axis, SSP-RK3 with refluxing at coarse–fine faces (the stages recorded with
+  `dt/6, dt/6, 2 dt/3`), and the diffusion and conduction implicit on the leaf cells with
+  `patchwork.CellOperator`, unsplit instead of axis by axis. The boundaries are keyed by the
+  faces of the domain (`"x_lower"`, `"x_upper"`, `"y_lower"`, ...; the periodic axes are
+  the hierarchy's, `Boundary.periodic` is gone); volume inputs are numbers, functions of
+  the cell centres or arrays of the base level, wall fluxes numbers, functions of the face
+  centres or arrays of the base level's faces. `state(level)` and `dataset(level)` give a
+  level (`GasState` has `coordinates`, `w` and the level's shape: `(nx,)` in 1D),
+  `regrid` refines, and the budget closes to round-off with refined patches. On uniform 1D
+  grids the results are the former ones to round-off; in 2D they differ by the former
+  splitting error of the diffusion (first order in the step). `GasCoupledDriftFluid`,
+  `sputter_wind_gas` and the examples follow.
+- `Fluid2D` and `Fluid2DState` are now `Fluid` and `FluidState`, and run on 1D, 2D and 3D
+  patchwork hierarchies, refined or not (a `PatchGrid`, or the hierarchy itself), besides
+  the tensor `CellGrid` (r–z stays 2D). In ``d`` dimensions an ion with inertia has ``d``
+  velocity components and `electron_force` ``d`` components. On a face between levels in
+  3D the coarse value is the coarse cell's plus the quadratic corrections along both
+  directions of the face. Verified in 3D: a state uniform along a periodic z is the 2D one
+  to round-off, a slab uniform in y and z (and a 1D hierarchy) is `Fluid1D` to 1e-10,
+  particles and energy over a step on three levels to round-off, ambipolar diffusion in a
+  box against its fundamental mode at first order (2.2 % on 8³ cells, 1.2 % on 16³), and a
+  blob on 8³ cells with one level of patches has the peak of 16³ to 2e-5.
+- `PatchGrid` takes hierarchies of one to three dimensions: `refined` and `from_edges` take
+  one interval or array of edges per axis, `refine(*centres, level)`, `locate(*point)`,
+  `centres` and `ndim`; its boundaries default to the hierarchy's periodic axes and
+  `"dirichlet"`. The curl-curl operator (2D) is assembled when first used.
+  `TransportFaces.coarse_neighbours` and `coarse_offset` have one column per direction of
+  the face, `(m, k, 2)` and `(m, k)`.
 - `MHD2D` fills the fine halos of the vector potential by quadratic interpolation from the
   level below (`exchange_halos(..., interpolation="quadratic")`, patchwork): the resistive
   decay across a coarse–fine edge converges at second order (mean error of B_y 3.5e-3 and
@@ -52,6 +83,22 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `DriftFluid3D` (`carafe.driftfluid3d`): the drift fluid of `DriftFluid2D` in a 3D box,
+  `x` axial, `y` azimuthal and periodic, `z` radial (closed walls or periodic), in a field
+  of any direction `B(x, z)` (`arch_field`, the vacuum arch of a magnetron; `radial_field`,
+  the 2D model's `B_z(x)`). The electrons have the full mobility tensor of a tilted field
+  (`mobility_tensor`: parallel, Pedersen and Hall parts) in the fluxes and in the implicit
+  permittivity of the Poisson solve, whose transverse face gradients are the averaged
+  central differences of the 2D Hall terms; uniform cells and scipy.sparse operators built
+  per axis. With the field along a uniform periodic or closed `z` it reproduces
+  `DriftFluid2D` step by step to round-off (3e-15 in a spoke-like case with the energy
+  equation), and with the axes turned about `x` as well; a blob drifts at `E x B / B^2` in a
+  field tilted by 30 degrees, one Euler stage satisfies the discrete Poisson equation, and
+  the closed walls conserve the particles. The sputtered metal and the linear modes of the
+  2D model are not in it yet, and the explicit electron pressure term limits the step by
+  the parallel diffusion where the field crosses the cells. `DriftFluid2D` shares its
+  collision frequency, energy loss, linear solve and Euler stage with it
+  (`_DriftFluidCore`).
 - `MHD3D`: ideal and resistive MHD on 3D patchwork hierarchies (`carafe.mhd3d`), with a
   uniform gravity, periodic or outflow faces and refined patches. The vector potential
   lives on the cell edges (patchwork's edge-centered patch fields), so div B is zero per

@@ -4,7 +4,7 @@ The BUG driver's gas: H and H2 as Navier–Stokes fluids, depleted and heated by
 
 Step R3.5 of the RF-driver plan: :class:`carafe.spatial.NeutralFluid2D`, the neutral
 model of Zielke et al. (PSST 31, 035019, 2022, section 2.3), coupled to the driver plasma
-of :class:`carafe.spatial.Fluid2D` by :func:`carafe.spatial.couple_neutrals`.
+of :class:`carafe.spatial.Fluid` by :func:`carafe.spatial.couple_neutrals`.
 The driver is the r–z cylinder of :mod:`examples.rf_driver_fluid2d` (radius 12 cm, 17 cm
 long), uniformly heated (no field here: the field coupling is
 :func:`carafe.spatial.fluid_plasma`); H2 comes in through the backplate near the
@@ -37,7 +37,7 @@ from carafe.fluid1d import FluidSpecies
 from carafe.spatial import (
     CellGrid,
     Collision,
-    Fluid2D,
+    Fluid,
     Inlet,
     NeutralFluid2D,
     NeutralSpecies,
@@ -71,7 +71,7 @@ for s in driver.species:
         species.append(
             FluidSpecies(s, E * driver.ion_mean_free_path / (s.mass * thermal))
         )
-plasma = Fluid2D(
+plasma = Fluid(
     grid,
     species,
     driver.reactions,

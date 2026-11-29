@@ -15,11 +15,12 @@ of length ``window``:
    ``ion_friction_rate * n_i`` and the window-averaged ion velocity);
 3. the plasma's ``N`` is set to the argon number density of the gas model.
 
-The gas model's axis is the plasma's ``x`` (the target, i.e. the cathode, at ``x = 0``), with the
-same length and number of cells; its ``y`` has either the plasma's cells or one cell (then the
-plasma's sources are averaged along ``y`` and its ``N`` is uniform along ``y``). The gas model's
-boundaries are the user's: a wall at the target (the left end) is needed for the return of
-the ions, a reservoir (`Boundary.inflow`) at the right end is the refill.
+The gas model is on a uniform grid (a hierarchy of one level, e.g. `GasDynamics.uniform`):
+its ``x`` is the plasma's ``x`` (the target, i.e. the cathode, at ``x = 0``), with the same
+length and number of cells; it is either 2D with the plasma's ``y`` cells or 1D (then the
+plasma's sources are averaged along ``y`` and its ``N`` is uniform along ``y``). The gas
+model's boundaries are the user's: a wall at the target (``x_lower``) is needed for the
+return of the ions, a reservoir (`Boundary.inflow`) at ``x_upper`` is the refill.
 
 The splitting is first order in ``window``; the gas time (the depletion time ``1 / (k_iz n_e)``
 and the refill through the gap, tens of microseconds in a DC magnetron, microseconds at HiPIMS
@@ -38,7 +39,7 @@ from scope_profiler import profile
 
 from carafe._profiling import _PROFILE_TAGS
 from carafe.driftfluid2d import DriftFluid2D, DriftFluid2DState
-from carafe.gasdynamics import GasDynamics, GasState, IonExchange
+from carafe.gasdynamics import Boundary, GasDynamics, GasState, IonExchange
 
 __all__ = ["CoupledRecord", "GasCoupledDriftFluid"]
 
@@ -77,10 +78,12 @@ class GasCoupledDriftFluid:
 
     Args:
         plasma: The drift-fluid model. Its ``refill_rate`` is set to 0: the gas model refills.
-        gas: The gas model, of the plasma's length and ``nx``, with ``cells_y`` 1 or the
-            plasma's ``ny``, its state set (e.g. `GasDynamics.set_uniform`).
+        gas: The gas model on a uniform grid of the plasma's length and ``nx``, 1D or
+            2D with the plasma's ``ny`` and ``length_y``, its state set (e.g.
+            `GasDynamics.set_uniform`).
         window: The splitting interval (s).
-        return_ions: Return the ions that reach the target as argon atoms from the left wall.
+        return_ions: Return the ions that reach the target as argon atoms from the wall
+            at ``x_lower``.
         ion_exchange: Add the friction of the ions on the gas.
         cfl: The Courant number of the plasma steps.
     """
@@ -96,16 +99,25 @@ class GasCoupledDriftFluid:
     def __post_init__(self) -> None:
         """Check that the grids match and hand the refill to the gas model."""
         plasma, gas = self.plasma, self.gas
-        if gas.nx != plasma.nx or not np.isclose(gas.length, plasma.length_x):
+        hierarchy = gas.hierarchy
+        if hierarchy.max_level > 0 or hierarchy.ndim > 2:
+            raise ValueError("the gas model needs a uniform 1D or 2D grid")
+        (x0, x1), *across = hierarchy.bounds
+        if hierarchy.base_shape[0] != plasma.nx or not np.isclose(
+            x1 - x0, plasma.length_x
+        ):
             raise ValueError("the gas model needs the plasma's length_x and nx")
-        if gas.ny not in (1, plasma.ny):
-            raise ValueError("the gas model has 1 cell along y or the plasma's ny")
-        if gas.ny > 1 and not np.isclose(gas.width, plasma.length_y):
+        if across and hierarchy.base_shape[1] != plasma.ny:
+            raise ValueError("a 2D gas model needs the plasma's ny")
+        if across and not np.isclose(across[0][1] - across[0][0], plasma.length_y):
             raise ValueError("a 2D gas model needs the plasma's length_y as its width")
         if self.window <= 0.0:
             raise ValueError("window > 0")
-        if self.return_ions and gas.boundaries["left"].kind != "wall":
-            raise ValueError("returning the ions needs a wall at the target (left)")
+        if (
+            self.return_ions
+            and gas.boundaries.get("x_lower", Boundary.outflow()).kind != "wall"
+        ):
+            raise ValueError("returning the ions needs a wall at the target (x_lower)")
         gas._check_ready()
         plasma.refill_rate = 0.0
 
@@ -114,21 +126,23 @@ class GasCoupledDriftFluid:
     def _to_gas(
         self, value: np.ndarray, weight: np.ndarray | None = None
     ) -> np.ndarray:
-        """A plasma field ``(nx, ny)`` on the gas grid (a ``weight``-mean along ``y`` for 1 cell)."""
-        if self.gas.ny > 1:
+        """A plasma field ``(nx, ny)`` on the gas grid (a ``weight``-mean along ``y`` in 1D)."""
+        if self.gas.ndim == 2:
             return value
         if weight is None:
-            return value.mean(axis=1, keepdims=True)
-        total = weight.sum(axis=1, keepdims=True)
+            return value.mean(axis=1)
+        total = weight.sum(axis=1)
         return np.where(
             total > 0.0,
-            (value * weight).sum(axis=1, keepdims=True) / np.where(total > 0, total, 1),
+            (value * weight).sum(axis=1) / np.where(total > 0, total, 1),
             0.0,
         )
 
     def gas_number(self) -> np.ndarray:
         """The argon number density of the gas model on the plasma's grid (m^-3)."""
         number = self.gas.state().gas_number
+        if self.gas.ndim == 1:
+            number = number[:, None]
         return np.broadcast_to(number, (self.plasma.nx, self.plasma.ny)).copy()
 
     def with_gas(self, state: DriftFluid2DState) -> DriftFluid2DState:
@@ -196,8 +210,8 @@ class GasCoupledDriftFluid:
         gas.sinks["gas"] = self._to_gas(rate)
         if self.return_ions:
             flux = target / self.window
-            gas.boundaries["left"].gas_return_flux = (
-                flux if gas.ny > 1 else float(flux.mean())
+            gas.boundaries["x_lower"].gas_return_flux = (
+                flux if gas.ndim == 2 else float(flux.mean())
             )
         if self.ion_exchange:
             mean_n = density / self.window

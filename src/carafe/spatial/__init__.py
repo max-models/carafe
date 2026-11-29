@@ -8,7 +8,7 @@ prescribed plasma (`carafe.spatial.inductive`), the plasma region
 (`carafe.spatial.regions`) and the coupling of the field to a
 power-dependent plasma (`carafe.spatial.coupling`), and the driver plasma as a
 multi-species fluid heated by that field (`carafe.spatial.fluid`,
-`Fluid2D`). The 3D field (`carafe.spatial.inductive3d`, step R4) is on
+`Fluid`). The 3D field (`carafe.spatial.inductive3d`, step R4) is on
 the edges of a Cartesian `carafe.spatial.edges.EdgeGrid`, or of refined
 patches (`carafe.spatial.patch_edges.PatchEdgeGrid`, patchwork's edge space). The neutral gas
 (H and H2 as two Navier–Stokes fluids, step R3.5: `carafe.spatial.neutrals`,
@@ -32,7 +32,7 @@ from carafe.spatial.coupling import (
     global_model_plasma,
 )
 from carafe.spatial.edges import EdgeGrid
-from carafe.spatial.fluid import Fluid2D, Fluid2DState
+from carafe.spatial.fluid import Fluid, FluidState
 from carafe.spatial.grid import CellGrid, TransportFaces, stretched_edges
 from carafe.spatial.inductive import (
     Conductor,
@@ -77,8 +77,8 @@ __all__ = [
     "EdgeGrid",
     "Feed3D",
     "ImpedanceConductor3D",
-    "Fluid2D",
-    "Fluid2DState",
+    "Fluid",
+    "FluidState",
     "FluidPlasma",
     "Inlet",
     "InductiveField2D",

@@ -100,7 +100,7 @@ cells: with an unresolved sheath Newton's method cannot take long implicit steps
 
 ## A 2D driver plasma
 
-`Fluid2D` is the driver plasma on the cells of the inductive field's grid: electrons, ions
+`Fluid` is the driver plasma on the cells of the inductive field's grid: electrons, ions
 with inertia, the electron energy and a quasi-neutral potential with sheath walls. Here
 an infinitely long driver (a plasma column in its solenoid, periodic along `z`), heated by
 its field at 25 kW absorbed:
@@ -114,7 +114,7 @@ from carafe.fluid1d import FluidSpecies
 from carafe.spatial import (
     CellGrid,
     DriverCoupling,
-    Fluid2D,
+    Fluid,
     InductiveField2D,
     Winding,
     fluid_plasma,
@@ -129,7 +129,7 @@ grid = CellGrid(
     boundaries=("neumann", "periodic"),
 )
 ions = [s for s in driver.species if s.charge > 0]
-fluid = Fluid2D(
+fluid = Fluid(
     grid,
     [FluidSpecies(driver.species[0], 1.0)] + [FluidSpecies(s, 500.0) for s in ions],
     driver.reactions,
@@ -160,8 +160,8 @@ print(state.coil_current, state.efficiency, fluid.energy_balance(state.plasma.st
 `lorentz=True` (the default) adds the RF Lorentz force, which pushes the electrons away
 from the coil; `ramp` and `relaxation` take a strong force in gradually. At tens of kW in
 a driver the force exceeds the plasma pressure at the edge, and the fixed point with it
-does not converge yet. `Fluid2D` runs on a tensor `CellGrid` or on a `PatchGrid`, refined
-or not: all levels take one implicit step, every leaf face carries one flux (the state
+does not converge yet. `Fluid` runs on a tensor `CellGrid` or on a `PatchGrid` (a
+patchwork hierarchy in 1D, 2D or 3D), refined or not: all levels take one implicit step, every leaf face carries one flux (the state
 patchwork's refluxing restores), and particles and energy are conserved to round-off across
 levels. The full example is
 [the BUG driver in r–z](/carafe/full-examples/rf-driver-fluid2d/).
