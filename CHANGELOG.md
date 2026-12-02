@@ -94,6 +94,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The rest of mhd-sandbox: the angular momentum the rotor hands to the gas, and two
+  `MHD2D` fluids sharing one hierarchy (each with its own `prefix`, advanced with the
+  smaller stable step), as tests and in the tutorial "MHD test problems". Its first-order
+  Rusanov solver, Fourier div B projection and grid are superseded by `MHD2D`.
 - `DriftFluid3D` (`carafe.driftfluid3d`): the drift fluid of `DriftFluid2D` in a 3D box,
   `x` axial, `y` azimuthal and periodic, `z` radial (closed walls or periodic), in a field
   of any direction `B(x, z)` (`arch_field`, the vacuum arch of a magnetron; `radial_field`,

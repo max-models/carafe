@@ -403,3 +403,85 @@ def test_blast_wave_conserves_and_runs_along_the_field():
     across = np.abs(x - y)[hot].max()
     assert along > 1.5 * across
     assert model.divergence() < 1e-14
+
+
+def _angular_momentum(model):
+    """The angular momentum about the centre: of the disc r < 0.1 and of the box."""
+    data = model.dataset()
+    x, y = np.meshgrid(data.x.values - 0.5, data.y.values - 0.5, indexing="ij")
+    density = data.density.values
+    spin = density * (x * data.velocity_y.values - y * data.velocity_x.values)
+    cell = float(data.x[1] - data.x[0]) ** 2
+    return spin[np.hypot(x, y) < 0.1].sum() * cell, spin.sum() * cell
+
+
+def test_rotor_hands_its_angular_momentum_to_the_gas():
+    model = MHD2D.rotor(32)
+    disc, total = _angular_momentum(model)
+    model.run(0.05)
+    disc_after, total_after = _angular_momentum(model)
+    # the torsional Alfvén waves brake the disc but carry the momentum outwards
+    assert disc_after < 0.5 * disc
+    assert abs(total_after - total) < 0.05 * total
+
+
+def test_two_fluids_share_a_hierarchy_and_the_smaller_step():
+    cells = 16
+    hierarchy = AMRHierarchy(
+        (cells, cells), ((0.0, 1.0), (0.0, 1.0)), periodic=(True,) * 2
+    )
+
+    def potential(x, y):
+        return (np.cos(2 * np.pi * y) + 0.5 * np.cos(4 * np.pi * x)) / (2 * np.pi)
+
+    def thermal_velocity(x, y):
+        return (-0.25 * np.sin(2 * np.pi * y), 0.25 * np.sin(2 * np.pi * x), 0.0 * x)
+
+    def setup(model, which):
+        if which == "thermal":
+            model.set_state(
+                lambda x, y: 1.0 + 0.12 * np.sin(2 * np.pi * x) * np.sin(2 * np.pi * y),
+                thermal_velocity,
+                0.8,
+                vector_potential=potential,
+            )
+        else:
+            model.set_state(
+                lambda x, y: (
+                    0.35 + 0.18 * np.exp(-((x - 0.3) ** 2 + (y - 0.5) ** 2) / 0.025)
+                ),
+                (0.55, 0.0, 0.0),
+                0.28,
+                vector_potential=potential,
+            )
+
+    fluids = {
+        "thermal": MHD2D(hierarchy, prefix="thermal_"),
+        "beam": MHD2D(hierarchy, gamma=1.4, prefix="beam_"),
+    }
+    for which, model in fluids.items():
+        setup(model, which)
+    start = {which: model.totals() for which, model in fluids.items()}
+    steps = []
+    for _ in range(5):
+        dt = min(model.stable_step() for model in fluids.values())
+        assert dt == min(fluids["thermal"].stable_step(), fluids["beam"].stable_step())
+        for model in fluids.values():
+            model.step(dt)
+        steps.append(dt)
+    for which, model in fluids.items():
+        assert model.time == pytest.approx(sum(steps))
+        assert model.divergence() < 1e-14
+        for name, value in model.totals().items():
+            assert abs(value - start[which][name]) < 1e-12
+    # the fluids do not interact: the beam alone, with the same steps, ends the same
+    alone = MHD2D(
+        AMRHierarchy((cells, cells), ((0.0, 1.0), (0.0, 1.0)), periodic=(True,) * 2),
+        gamma=1.4,
+    )
+    setup(alone, "beam")
+    for dt in steps:
+        alone.step(dt)
+    shared = fluids["beam"].dataset()
+    for name in ("density", "pressure", "magnetic_field_x"):
+        np.testing.assert_array_equal(alone.dataset()[name].values, shared[name].values)
