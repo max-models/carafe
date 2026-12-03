@@ -32,7 +32,10 @@ energy equation with wall losses, the discharge current from the voltage
 `DriftFluid2D` is the axial-azimuthal plane of a magnetron discharge, a drift fluid with
 Hall-tensor electrons, inertial ions, the gas and Poisson's equation, in which spokes grow
 (`carafe.driftfluid2d`); `DriftFluid3D` adds the radial direction and a field of any
-direction, such as the magnetron's arch (`carafe.driftfluid3d`).
+direction, such as the magnetron's arch (`carafe.driftfluid3d`). `IonizationFront1D`
+is a spoke front along the racetrack: kinetic ions, lumped E x B electrons that slow in
+a potential hump, and Poisson's equation, whose speed and direction come out of a
+relaxation (`carafe.front1d`).
 
 `MHD2D` is ideal and resistive MHD in the plane (three velocity and field components) on the patches
 of a patchwork hierarchy, the in-plane field from a nodal vector potential so that its
@@ -63,6 +66,7 @@ from carafe.fluid1d import (
     FluidState,
     PotentialBoundary,
 )
+from carafe.front1d import FrontState, IonizationFront1D
 from carafe.gas_coupling import GasCoupledDriftFluid
 from carafe.gasdynamics import GasDynamics, GasState
 from carafe.global_model import (
@@ -115,6 +119,7 @@ __all__ = [
     "Fluid",
     "FluidSpecies",
     "FluidState",
+    "FrontState",
     "GasCoupledDriftFluid",
     "GasDynamics",
     "GasState",
@@ -126,6 +131,7 @@ __all__ = [
     "InductiveField2D",
     "InductiveField3D",
     "InductiveSolution",
+    "IonizationFront1D",
     "IonizationRegion",
     "MHD2D",
     "MHD3D",
