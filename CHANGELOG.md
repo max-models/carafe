@@ -94,6 +94,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `IonizationFront1D` (`carafe.front1d`): a spoke front along the azimuth of a magnetron,
+  periodic, in the lab frame. Kinetic ions on a velocity grid (one-step MUSCL, Strang
+  split, births at the gas temperature and the axial loss integrated exactly), quasi-static
+  electrons drifting in E x B and slowed by the potential (the layer voltage `V_L`), with
+  the energy loan of the hump and the argon ionization along their stream, and Poisson
+  solved by Newton on the exact Jacobian (factorized once and kept from step to step).
+  `run` records a dataset; `front_position` follows the maximum of the potential or the
+  crest of its fundamental. The tutorial "Spoke front" runs Boeuf's 8 cm box: a seeded
+  hump becomes a retrograde wave that fills the period, its speed set by the closures and
+  the period.
 - The rest of mhd-sandbox: the angular momentum the rotor hands to the gas, and two
   `MHD2D` fluids sharing one hierarchy (each with its own `prefix`, advanced with the
   smaller stable step), as tests and in the tutorial "MHD test problems". Its first-order
