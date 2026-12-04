@@ -218,6 +218,10 @@ def test_without_held_density_the_bulk_ionization_is_off():
         ({"velocity_cells": 2}, "velocity cells"),
         ({"anode_exchange": -1.0}, "anode_exchange"),
         ({"hump_height": 0.0}, "hump_height"),
+        ({"rigid_hump": 60.0, "hump_height": 60.0}, "no hump_height"),
+        ({"rigid_hump": 60.0, "hump_edge": 0.0}, "hump_edge"),
+        ({"rigid_hump": 60.0, "hump_tracking": "gas"}, "hump_tracking"),
+        ({"rigid_hump": 60.0, "hump_width": 0.019}, "fit in the period"),
     ],
 )
 def test_rejects_bad_options(options, error):
@@ -296,3 +300,72 @@ def test_anode_exchange_cools_the_electrons():
         )
         energies.append(model.state().electron_energy.max())
     assert energies[1] < energies[0] - 5.0
+
+
+def test_rigid_hump_potential():
+    """The plateau: ``Delta phi`` at the centre, zero far off, wrapped across the period."""
+    model = IonizationFront1D.uniform(0.08, 400, velocity_cells=20, rigid_hump=60.0)
+    phi = model.rigid_potential(0.04)
+    assert phi.max() == pytest.approx(60.0, rel=1e-3)
+    assert phi.min() < 1e-6
+    half = model.y[np.abs(phi - 30.0) < 3.0]  # the half-height points, w apart
+    assert half.max() - half.min() == pytest.approx(0.01, abs=2 * model.h)
+    assert np.allclose(model.rigid_potential(0.0), np.roll(phi, 200))
+    with pytest.raises(ValueError, match="no rigid hump"):
+        IonizationFront1D.uniform(0.02, 32).rigid_potential(0.01)
+
+
+def test_rigid_hump_moves_by_its_production():
+    """``"production"``: the speed is the production's offset over the hump per ``tau_x``."""
+    model = IonizationFront1D.uniform(
+        0.08, 200, velocity_cells=40, rigid_hump=60.0, anode_exchange=7.2e7
+    )
+    model.set_state(1e15, hump_position=0.04)
+    dataset = model.run(1e-6, every=2.5e-7)
+    assert model.newton_iterations == 0  # no Poisson
+    assert np.isclose(model.phi.max(), 60.0, rtol=1e-3)
+    position = dataset.hump_position.values
+    speed = np.diff(position) / np.diff(dataset.time.values)
+    el = model._electrons_cache
+    xi = model._offsets(model.hump_position)
+    weight = el["density"] * el["ionization"] * model.phi
+    offset = (weight * xi).sum() / weight.sum()
+    assert offset < 0.0  # on the edge the electrons enter
+    # one step: the hump relaxes toward the centroid by 1 - exp(-dt / tau_x)
+    before = model.hump_position
+    dt = model.step()
+    relax = 1.0 - np.exp(-dt / model.axial_loss_time)
+    assert model.hump_position - before == pytest.approx(relax * offset, rel=1e-12)
+    # the run: steady from the start at the offset per tau_x (the grid moves it by %)
+    assert speed[-1] == pytest.approx(offset / model.axial_loss_time, rel=0.05)
+    assert np.allclose(speed, speed[-1], rtol=0.02)
+
+
+def test_rigid_hump_moves_with_its_ions():
+    """``"ions"``: no ionization, ions offset to ``+y``: the hump follows them there."""
+    options = {
+        "velocity_cells": 20,
+        "rigid_hump": 60.0,
+        "hump_tracking": "ions",
+        "ionization_rate": lambda temperature: 0.0 * temperature,
+        "hold_density": False,
+    }
+    model = IonizationFront1D.uniform(0.08, 200, **options)
+    model.set_state(
+        lambda y: 1e15 * (1 + np.exp(-(((y - 0.042) / 0.003) ** 2))),
+        hump_position=0.04,
+    )
+    model.step(1e-9)
+    assert 0.0405 < model.hump_position < 0.0425
+    still = IonizationFront1D.uniform(0.08, 200, **options)
+    still.set_state(1e15, hump_position=0.04)
+    still._move_hump(1e-9)  # a flat density has no centroid: the hump stays
+    assert still.hump_position == 0.04
+    still.run(2e-7)  # the ions roll off both slopes alike
+    assert still.hump_position == pytest.approx(0.04, abs=1e-6 * still.h)  # stays
+
+
+def test_without_rigid_hump_the_position_is_not_recorded():
+    model = IonizationFront1D.uniform(0.02, 32, velocity_cells=20)
+    model.set_state(1e15)
+    assert np.isnan(model.run(1e-8).hump_position.values).all()
