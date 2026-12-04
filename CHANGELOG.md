@@ -94,6 +94,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `IonizationFront1D(rigid_hump=, hump_width=, hump_edge=, hump_tracking=)`: a prescribed
+  hump (a plateau with tanh edges) instead of Poisson, moved by the ionization: relaxed on
+  `tau_x` to the centroid of the electron-impact production under it (`"production"`), or
+  kept where the ions under it are centred (`"ions"`, a root at every step).
+  `set_state(hump_position=)` places it; the datasets record `hump_position`. On Boeuf's
+  case the first rule runs at -1.8 km/s (about `0.18 w / tau_x`), the second at the
+  roll-off speed `sqrt(2 e dphi / M)`, -17 km/s; the tutorial "Spoke front" has both.
 - `IonizationFront1D(anode_exchange=, hump_height=)`: the current bridge of a spoke, hot
   electrons exchanged for bulk ones at the rate `nu_a` (their energy relaxes to `W_b`
   along the stream, in the exact Newton Jacobian), and a target height of the hump that

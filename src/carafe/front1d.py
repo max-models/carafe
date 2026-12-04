@@ -48,8 +48,16 @@ across the electron layer (the radial direction ``x``) is lumped. Three parts:
   through ``v_e`` and through their energy, local and along the stream, and the global
   neutrality; the Laplacian from `patchwork.CellOperator`'s face couplings).
   No dielectric time-step limit.
+- **Or a rigid hump** (``rigid_hump``): the potential prescribed, a plateau of height
+  ``Delta phi`` and width ``w`` with tanh edges of width ``d``, held by the current and
+  not by the ions under it (no Poisson), and moved by the ionization. Two rules for its
+  position ``y_h``: ``"production"`` relaxes it on ``tau_x`` to the centroid of the
+  electron-impact production under the hump, ``dy_h/dt = (y_S - y_h) / tau_x``;
+  ``"ions"`` puts it where the ion density under the hump (above its minimum) is
+  centred, a root found at every step, so the hump moves with the plasma it holds.
+  "Under the hump" weights by its profile ``phi / Delta phi``.
 
-The front's speed and direction are outputs: a seeded hump relaxes to a front that moves
+The front's speed and direction are outputs (the rigid hump's too): a seeded hump relaxes to a front that moves
 against the electrons (retrograde, ``-y``) or with them, and `front_position` tracks it.
 The model is the time-dependent form of the front model of the spoke theory: the
 lumped electron closure is the flux relation ``n_h / n_0 = V_L / (V_L - dphi)``. Its
@@ -91,6 +99,7 @@ from plasmacoll.constants import (
 )
 from plasmacoll.units import to_unit
 from scipy.linalg import lu_factor, lu_solve
+from scipy.optimize import brentq
 from scipy.special import erf
 from scope_profiler import profile
 
@@ -194,6 +203,8 @@ class FrontState:
         electron_energy: The electrons' mean energy ``W``.
         ionization_frequency: ``nu_iz + nu_b``, per electron.
         electron_speed: ``v_e``.
+        hump_position: The rigid hump's centre, unwrapped across the period (NaN without
+            a rigid hump).
     """
 
     time: float
@@ -205,6 +216,7 @@ class FrontState:
     electron_energy: np.ndarray
     ionization_frequency: np.ndarray
     electron_speed: np.ndarray
+    hump_position: float = float("nan")
 
 
 @method(
@@ -263,6 +275,12 @@ class IonizationFront1D:
             every step, ``d ln nu_a / dt = (Delta phi - target) / (target tau_x)``,
             starting from ``anode_exchange`` (or ``1 / tau_x``): the hump height pinned
             by the current the bridge carries (``nu_a`` its multiplier).
+        rigid_hump: A prescribed hump of this height ``Delta phi`` in V instead of
+            Poisson (see the module), centred where `set_state` puts it.
+        hump_width: ``w``, the rigid hump's width at half height, in m.
+        hump_edge: ``d``, the width of its tanh edges, in m.
+        hump_tracking: How the rigid hump moves: ``"production"`` or ``"ions"`` (see
+            the module).
         max_speed: ``v_max`` of the ion velocity grid, in m/s; by default 1.25 times
             the speed an ion gains through ``layer_voltage``.
         velocity_cells: The number of bins of the velocity grid.
@@ -288,6 +306,10 @@ class IonizationFront1D:
         min_drift_fraction: float = 0.05,
         anode_exchange: float = 0.0,
         hump_height: float | None = None,
+        rigid_hump: float | None = None,
+        hump_width: float = 0.01,
+        hump_edge: float = 0.002,
+        hump_tracking: str = "production",
         max_speed: float | None = None,
         velocity_cells: int = 240,
         limiter: str = "vanleer",
@@ -308,6 +330,13 @@ class IonizationFront1D:
             raise ValueError("at least 4 velocity cells")
         if anode_exchange < 0.0 or (hump_height is not None and hump_height <= 0.0):
             raise ValueError("anode_exchange >= 0 and hump_height > 0")
+        if rigid_hump is not None:
+            if hump_height is not None:
+                raise ValueError("a rigid hump has its height: no hump_height")
+            if rigid_hump <= 0.0 or hump_width <= 0.0 or hump_edge <= 0.0:
+                raise ValueError("rigid_hump, hump_width and hump_edge > 0")
+            if hump_tracking not in ("production", "ions"):
+                raise ValueError('hump_tracking is "production" or "ions"')
         self.hierarchy = hierarchy
         self.cells = CompositeCells(hierarchy)
         self.y = np.asarray(self.cells.centers)[:, 0]
@@ -316,6 +345,16 @@ class IonizationFront1D:
             raise NotImplementedError("the leaf cells must be in order along y")
         self.h = float(self.cells.sizes[0, 0])
         self.length = self.h * self.y.size
+        self.rigid_hump = None if rigid_hump is None else float(rigid_hump)
+        self.hump_width = to_unit(hump_width, "m", "hump_width")
+        self.hump_edge = to_unit(hump_edge, "m", "hump_edge")
+        self.hump_tracking = hump_tracking
+        if self.rigid_hump is not None and self.hump_width + 4.0 * self.hump_edge > (
+            self.length
+        ):
+            raise ValueError("the rigid hump (w + 4 d) must fit in the period")
+        #: The rigid hump's centre, unwrapped across the period.
+        self.hump_position = 0.5 * self.length
         self.pressure = to_unit(pressure, "Pa", "pressure")
         self.gas_temperature = to_unit(gas_temperature, "K", "gas_temperature")
         self.drift_speed = to_unit(drift_speed, "m / s", "drift_speed")
@@ -353,7 +392,13 @@ class IonizationFront1D:
         # the velocity grid and the birth distribution (a Maxwellian, integrated per bin)
         # by default a quarter above the speed an ion gains falling through the layer
         top = (
-            1.25 * np.sqrt(2.0 * ELEMENTARY_CHARGE * self.layer_voltage / self.ion_mass)
+            1.25
+            * np.sqrt(
+                2.0
+                * ELEMENTARY_CHARGE
+                * max(self.layer_voltage, self.rigid_hump or 0.0)
+                / self.ion_mass
+            )
             if max_speed is None
             else to_unit(max_speed, "m / s", "max_speed")
         )
@@ -575,6 +620,55 @@ class IonizationFront1D:
         self.newton_iterations += iterations
         return iterations
 
+    def _offsets(self, position: float) -> np.ndarray:
+        """``y - position`` folded into ``[-L/2, L/2)``."""
+        return (self.y - position + 0.5 * self.length) % self.length - 0.5 * self.length
+
+    def rigid_potential(self, position: float) -> np.ndarray:
+        """The rigid hump centred at ``position``: ``Delta phi`` at the centre, zero far off."""
+        if self.rigid_hump is None:
+            raise ValueError("the model has no rigid hump")
+        xi = self._offsets(position)
+        w, d = self.hump_width, self.hump_edge
+        profile = 0.5 * (np.tanh((xi + 0.5 * w) / d) - np.tanh((xi - 0.5 * w) / d))
+        return self.rigid_hump * profile / np.tanh(0.5 * w / d)
+
+    def _update_potential(self) -> None:
+        """Poisson, or the rigid hump at its position and the electrons on it."""
+        if self.rigid_hump is None:
+            self.solve_potential()
+            return
+        phi = self.rigid_potential(self.hump_position)
+        self.phi = phi - phi.min()
+        self._electrons_cache = self.electrons(self.phi, float(self.f.sum()))
+
+    def _hump_centroid(self, weight: np.ndarray, position: float) -> float:
+        """The centroid of ``weight`` under the hump at ``position``, from its centre."""
+        xi = self._offsets(position)
+        under = weight * self.rigid_potential(position)
+        return float((under * xi).sum() / under.sum())
+
+    def _move_hump(self, dt: float) -> None:
+        """Advance the rigid hump's position by the ionization (``hump_tracking``)."""
+        position = self.hump_position
+        if self.hump_tracking == "production":
+            el = self._electrons_cache
+            centroid = self._hump_centroid(el["density"] * el["ionization"], position)
+            self.hump_position += (1.0 - np.exp(-dt / self.axial_loss_time)) * centroid
+            return
+        # "ions": the position where the ions under the hump are centred (a root, not an
+        # iteration: moving to the centroid every step runs away)
+        n_i = self.f.sum(axis=1)
+        excess = n_i - n_i.min()
+        if excess.sum() <= 1.0e-9 * n_i.sum():
+            return  # a flat density has no centroid
+        reach = 0.5 * self.hump_width
+        low, high = position - reach, position + reach
+        if self._hump_centroid(excess, low) * self._hump_centroid(excess, high) < 0.0:
+            self.hump_position = brentq(
+                lambda p: self._hump_centroid(excess, p), low, high, xtol=1e-6 * self.h
+            )
+
     def _update_bulk_ionization(self) -> None:
         """``nu_b`` and ``kappa`` that make the total production the total axial loss."""
         if not self.hold_density:
@@ -591,15 +685,25 @@ class IonizationFront1D:
 
     # -- the state --------------------------------------------------------------------
 
-    def set_state(self, density: float | np.ndarray | Callable[[np.ndarray], Any]):
-        """Ions at rest (born at the gas temperature) of ``density(y)``, and their potential."""
+    def set_state(
+        self,
+        density: float | np.ndarray | Callable[[np.ndarray], Any],
+        *,
+        hump_position: float | None = None,
+    ):
+        """Ions at rest (born at the gas temperature) of ``density(y)``, and their potential.
+
+        ``hump_position`` centres the rigid hump (the middle of the period by default).
+        """
+        if hump_position is not None:
+            self.hump_position = to_unit(hump_position, "m", "hump_position")
         values = density(self.y) if callable(density) else density
         n_i = np.broadcast_to(np.asarray(values, dtype=float), self.y.shape)
         if np.any(n_i < 0.0):
             raise ValueError("a density is not negative")
         self.f = n_i[:, None] * self.birth[None, :]
         self.phi = np.zeros(self.y.size)
-        self.solve_potential()
+        self._update_potential()
         self._update_bulk_ionization()
 
     def state(self) -> FrontState:
@@ -615,6 +719,9 @@ class IonizationFront1D:
             electron_energy=el["energy"].copy(),
             ionization_frequency=el["ionization"] + self.bulk_ionization,
             electron_speed=el["speed"].copy(),
+            hump_position=(
+                float("nan") if self.rigid_hump is None else self.hump_position
+            ),
         )
 
     # -- time stepping ----------------------------------------------------------------
@@ -659,7 +766,9 @@ class IonizationFront1D:
         self.f = np.maximum(f, 0.0)
         self.time += dt
         self.steps += 1
-        self.solve_potential()
+        if self.rigid_hump is not None:
+            self._move_hump(dt)
+        self._update_potential()
         self._update_bulk_ionization()
         if self.hump_height is not None:
             miss = (float(self.phi.max()) - self.hump_height) / self.hump_height
@@ -716,6 +825,12 @@ class IonizationFront1D:
                 ),
                 "electron_speed": variable(
                     dims, stack["electron_speed"], "electron drift speed", "m/s"
+                ),
+                "hump_position": variable(
+                    "time",
+                    [r.hump_position for r in records],
+                    "rigid hump centre",
+                    "m",
                 ),
             },
             coords={
