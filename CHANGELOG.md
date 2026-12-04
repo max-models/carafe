@@ -94,6 +94,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `IonizationFront1D(anode_exchange=, hump_height=)`: the current bridge of a spoke, hot
+  electrons exchanged for bulk ones at the rate `nu_a` (their energy relaxes to `W_b`
+  along the stream, in the exact Newton Jacobian), and a target height of the hump that
+  adjusts `nu_a` from step to step. Pinned at 60 V the hump has the contrast of Boeuf's
+  spoke (2.8). A test checks the closure's ion sound speed, `sqrt(e V_L / M)`; the
+  tutorial "Spoke front" has the pinned run.
 - `IonizationFront1D` (`carafe.front1d`): a spoke front along the azimuth of a magnetron,
   periodic, in the lab frame. Kinetic ions on a velocity grid (one-step MUSCL, Strang
   split, births at the gas temperature and the axial loss integrated exactly), quasi-static

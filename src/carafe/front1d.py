@@ -30,9 +30,12 @@ across the electron layer (the radial direction ``x``) is lumped. Three parts:
   ``W_b`` between the fronts, raised by the share ``f`` of the potential they climb (the
   *loan* of the hump), lowered by ``E_c`` per ionization, and returned on the far slope:
 
-      v_e dW/dy = f v_e dphi/dy - nu_iz E_c,       W >= W_b,
+      v_e dW/dy = f v_e dphi/dy - nu_iz E_c - nu_a (W - W_b),       W >= W_b,
 
-  marched once around the ring from the potential minimum. The ionization frequency is
+  marched once around the ring from the potential minimum. ``nu_a`` (`anode_exchange`)
+  is the current bridge: hot electrons leave for the anode and bulk electrons take their
+  place, the density unchanged; with a ``hump_height`` target it is adjusted from step
+  to step until the hump has that height. The ionization frequency is
   ``nu_iz = N_g k_iz(T = 2 W / 3)`` with the Maxwellian argon fit of
   `carafe.magnetron.argon_ionization` (or a given ``ionization_rate``). With
   ``hold_density`` the total production equals the total axial loss, as in a discharge
@@ -49,10 +52,10 @@ across the electron layer (the radial direction ``x``) is lumped. Three parts:
 The front's speed and direction are outputs: a seeded hump relaxes to a front that moves
 against the electrons (retrograde, ``-y``) or with them, and `front_position` tracks it.
 The model is the time-dependent form of the front model of the spoke theory: the
-lumped electron closure is the flux relation ``n_h / n_0 = V_L / (V_L - dphi)``, and the
-speed is a weak eigenvalue of the steady problem (the ions born on the slopes reach
-their speeds whatever the front's), which a relaxation finds where a shooting method
-does not.
+lumped electron closure is the flux relation ``n_h / n_0 = V_L / (V_L - dphi)``. Its
+linear response is that of an electron fluid at the temperature ``V_L``, so the ions
+carry sound at ``c_s = sqrt(e V_L / M)``, and a front whose potential follows the ion
+density runs near that speed.
 
 Discretisation: the ion distribution on a uniform velocity grid ``[-v_max, v_max]``
 (``velocity_cells`` bins) times the leaf cells of a uniform periodic 1D patchwork
@@ -209,7 +212,7 @@ class FrontState:
         "ions": r"\partial_t f + v\,\partial_y f + \frac{eE}{M}\partial_v f = S(y)\,\mathcal M(v) - \frac{f}{\tau_x}, \qquad E = -\partial_y\varphi",
         "electron_speed": r"v_e = v_E \max\!\Big(1 - \frac{\varphi - \varphi_b}{V_L},\ u_{\min}\Big), \qquad \varphi_b = \min_y \varphi",
         "electron_flux": r"\partial_y(n_e v_e) = (\nu_{iz} + \nu_b - \tau_x^{-1} - \lambda)\,n_e, \qquad \int n_e\,dy = \int n_i\,dy",
-        "electron_energy": r"v_e\,\partial_y W = f\,v_e\,\partial_y\varphi - \nu_{iz}E_c, \qquad W \ge W_b, \qquad \nu_{iz} = \kappa N_g k_{iz}(2W/3)",
+        "electron_energy": r"v_e\,\partial_y W = f\,v_e\,\partial_y\varphi - \nu_{iz}E_c - \nu_a(W - W_b), \qquad W \ge W_b, \qquad \nu_{iz} = \kappa N_g k_{iz}(2W/3)",
         "poisson": r"-\varepsilon_0\,\partial_y^2\varphi = e\,(n_i - n_e[\varphi])",
         "newton": r"\Big(-\varepsilon_0\partial_y^2 + e\,\frac{\partial n_e}{\partial\varphi}\Big)\,\delta\varphi = -R(\varphi), \qquad \delta\varphi(\arg\min\varphi) = 0",
     },
@@ -253,6 +256,13 @@ class IonizationFront1D:
             exceeds the loss (the power the discharge can give). Updated after every
             step.
         min_drift_fraction: ``u_min``, the floor of ``v_e / v_E``.
+        anode_exchange: ``nu_a`` in 1/s: the current bridge. Hot electrons leave for
+            the anode and bulk electrons take their place, so along the stream the
+            mean energy relaxes to ``W_b`` at this rate (the density unchanged).
+        hump_height: A target ``Delta phi`` in V. When given, ``nu_a`` is adjusted after
+            every step, ``d ln nu_a / dt = (Delta phi - target) / (target tau_x)``,
+            starting from ``anode_exchange`` (or ``1 / tau_x``): the hump height pinned
+            by the current the bridge carries (``nu_a`` its multiplier).
         max_speed: ``v_max`` of the ion velocity grid, in m/s; by default 1.25 times
             the speed an ion gains through ``layer_voltage``.
         velocity_cells: The number of bins of the velocity grid.
@@ -276,6 +286,8 @@ class IonizationFront1D:
         ionization_rate: Callable[[np.ndarray], Any] | None = None,
         hold_density: bool = True,
         min_drift_fraction: float = 0.05,
+        anode_exchange: float = 0.0,
+        hump_height: float | None = None,
         max_speed: float | None = None,
         velocity_cells: int = 240,
         limiter: str = "vanleer",
@@ -294,6 +306,8 @@ class IonizationFront1D:
             raise ValueError("0 < cfl <= 1 and 0 < min_drift_fraction < 1")
         if velocity_cells < 4:
             raise ValueError("at least 4 velocity cells")
+        if anode_exchange < 0.0 or (hump_height is not None and hump_height <= 0.0):
+            raise ValueError("anode_exchange >= 0 and hump_height > 0")
         self.hierarchy = hierarchy
         self.cells = CompositeCells(hierarchy)
         self.y = np.asarray(self.cells.centers)[:, 0]
@@ -320,6 +334,11 @@ class IonizationFront1D:
         self.min_drift_fraction = float(min_drift_fraction)
         self.limiter = limiter
         self.cfl = float(cfl)
+        self.hump_height = None if hump_height is None else float(hump_height)
+        if self.hump_height is not None and anode_exchange == 0.0:
+            anode_exchange = 1.0 / self.axial_loss_time
+        #: ``nu_a``: the rate of the anode exchange (`hump_height` adjusts it).
+        self.anode_exchange = float(anode_exchange)
         self.gas_density = self.pressure / (BOLTZMANN * self.gas_temperature)
         # nu_iz(W) tabulated from W_b up to W_b + f V_L + 50 eV (linear between entries;
         # held at the last entry beyond)
@@ -401,6 +420,7 @@ class IonizationFront1D:
         scale = self.ionization_scale
         last = table.size - 2
         loss = self.energy_cost * self.h / v_e
+        relax = np.exp(-self.anode_exchange * self.h / v_e)  # the anode exchange
         climb = self.loan_fraction * (np.roll(phi, -1) - phi)
         slope = np.empty(n)
         clamped = np.zeros(n, dtype=bool)  # the energy entering the cell was clamped
@@ -413,6 +433,7 @@ class IonizationFront1D:
             nu_i = scale * (table[k] + (x - k) * (table[k + 1] - table[k]))
             nu[i] = nu_i
             slope[i] = scale * (table[k + 1] - table[k]) / dw
+            w = self.bulk_energy + (w - self.bulk_energy) * relax[i]
             w = w + climb[i] - nu_i * loss[i]
             if w < self.bulk_energy:
                 w = self.bulk_energy
@@ -435,6 +456,7 @@ class IonizationFront1D:
             "nu_slope": slope,
             "clamped": clamped,
             "loss": loss,
+            "relax": relax,
             "excess": nu + self.bulk_ionization - 1.0 / self.axial_loss_time - lam,
             "start": np.array(start),
         }
@@ -468,8 +490,12 @@ class IonizationFront1D:
             return result
 
         # the ionization through the energy, marched along the stream:
-        # W_j = W_i + f (phi_j - phi_i) - nu(W_i) E_c h / v_i, held at W_b where clamped
+        # W_j = W_b + (W_i - W_b) e^{-r_i} + f (phi_j - phi_i) - nu(W_i) E_c h / v_i,
+        # r_i = nu_a h / v_i, held at W_b where clamped
         loss, nu, slope = el["loss"], el["ionization"], el["nu_slope"]
+        relax = el["relax"]
+        # d(W_i - W_b) e^{-r_i} / d phi_i through v_i: -(W_i - W_b) e^{-r_i} r_i s_i
+        exchange = (el["energy"] - self.bulk_energy) * relax * (-np.log(relax)) * s
         d_energy = np.zeros((n, n))
         row = np.zeros(n)
         f = self.loan_fraction
@@ -479,9 +505,9 @@ class IonizationFront1D:
             if el["clamped"][j]:
                 row = np.zeros(n)
             else:
-                row = row * (1.0 - loss[i] * slope[i])
+                row = row * (relax[i] - loss[i] * slope[i])
                 row[j] += f
-                row[i] -= f + loss[i] * nu[i] * s[i]
+                row[i] -= f + loss[i] * nu[i] * s[i] + exchange[i]
         d_energy[order[-1]] = row
         d_nu = slope[:, None] * d_energy
         # d lambda / d phi_k: through v_e and through nu
@@ -635,6 +661,9 @@ class IonizationFront1D:
         self.steps += 1
         self.solve_potential()
         self._update_bulk_ionization()
+        if self.hump_height is not None:
+            miss = (float(self.phi.max()) - self.hump_height) / self.hump_height
+            self.anode_exchange *= np.exp(miss * dt / self.axial_loss_time)
         return dt
 
     @profile("carafe.IonizationFront1D.run", tags=_PROFILE_TAGS)
