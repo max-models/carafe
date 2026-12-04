@@ -665,9 +665,10 @@ class IonizationFront1D:
         reach = 0.5 * self.hump_width
         low, high = position - reach, position + reach
         if self._hump_centroid(excess, low) * self._hump_centroid(excess, high) < 0.0:
-            self.hump_position = brentq(
+            root = brentq(
                 lambda p: self._hump_centroid(excess, p), low, high, xtol=1e-6 * self.h
             )
+            self.hump_position = float(root)
 
     def _update_bulk_ionization(self) -> None:
         """``nu_b`` and ``kappa`` that make the total production the total axial loss."""
