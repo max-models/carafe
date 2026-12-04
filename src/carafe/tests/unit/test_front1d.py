@@ -77,9 +77,13 @@ def test_uniform_plasma_stays_uniform():
     )
 
 
-def test_electron_jacobian_matches_finite_differences():
-    """The Newton Jacobian is the derivative of the electrons, loan and ionization included."""
-    model = IonizationFront1D.uniform(0.04, 40, velocity_cells=20)
+@pytest.mark.parametrize("exchange", [0.0, 3e7])
+def test_electron_jacobian_matches_finite_differences(exchange):
+    """The Newton Jacobian is the derivative of the electrons: the loan, the ionization
+    and the anode exchange included."""
+    model = IonizationFront1D.uniform(
+        0.04, 40, velocity_cells=20, anode_exchange=exchange
+    )
     model.set_state(lambda y: 1e15 * (1 + 1.5 * np.exp(-(((y - 0.02) / 0.004) ** 2))))
     phi, total = model.phi, model.f.sum()
     assert phi.max() > 10.0  # a hump with loaned electrons
@@ -212,6 +216,8 @@ def test_without_held_density_the_bulk_ionization_is_off():
         ({"cfl": 1.5}, "cfl"),
         ({"min_drift_fraction": 0.0}, "min_drift_fraction"),
         ({"velocity_cells": 2}, "velocity cells"),
+        ({"anode_exchange": -1.0}, "anode_exchange"),
+        ({"hump_height": 0.0}, "hump_height"),
     ],
 )
 def test_rejects_bad_options(options, error):
@@ -234,3 +240,59 @@ def test_newton_reports_non_convergence():
     model._factorization = None
     with pytest.raises(RuntimeError, match="did not converge"):
         model.solve_potential(max_iterations=1)
+
+
+def test_ion_acoustic_speed_of_the_closure():
+    """Without ionization the closure is an electron fluid at the temperature ``V_L``:
+    a standing wave oscillates at ``omega / k = sqrt(e V_L / M / (1 + k^2 lambda^2))``,
+    ``lambda^2 = eps0 V_L / (e n0)``."""
+    length, layer, n0 = 0.08, 100.0, 1e15
+    model = IonizationFront1D.uniform(
+        length,
+        32,
+        layer_voltage=layer,
+        axial_loss_time=1e-3,
+        ionization_rate=lambda t: 0.0 * np.asarray(t),
+        velocity_cells=60,
+    )
+    k = 2 * np.pi / length
+    model.set_state(lambda y: n0 * (1 + 1e-2 * np.cos(k * y)))
+    dataset = model.run(7e-6, every=5e-8)
+    amplitude = (dataset.ion_density.values * np.cos(k * dataset.y.values)).sum(axis=1)
+    b = amplitude - amplitude.mean()
+    t = dataset.time.values
+    i = np.where(np.diff(np.sign(b)) != 0)[0]
+    zeros = t[i] - b[i] * (t[i + 1] - t[i]) / (b[i + 1] - b[i])
+    k2 = (2 * np.sin(0.5 * k * model.h) / model.h) ** 2
+    speed = np.sqrt(
+        E * layer / model.ion_mass / (1 + k2 * EPSILON_0 * layer / (E * n0))
+    )
+    assert zeros.size >= 3
+    assert np.pi / np.mean(np.diff(zeros)) / k == pytest.approx(speed, rel=0.01)
+
+
+def test_anode_exchange_pins_the_hump_height():
+    """The controller drives ``Delta phi`` to the target through ``nu_a``."""
+    model = IonizationFront1D.uniform(
+        0.04, 64, velocity_cells=60, hump_height=40.0, anode_exchange=3e7
+    )
+    model.set_state(lambda y: 1e15 * (1 + 1.5 * np.exp(-(((y - 0.02) / 0.004) ** 2))))
+    model.run(15e-6, every=5e-6)
+    assert model.phi.max() == pytest.approx(40.0, rel=0.05)
+    assert model.anode_exchange > 0.0
+    hot = IonizationFront1D.uniform(0.02, 32, velocity_cells=20, hump_height=40.0)
+    assert hot.anode_exchange == pytest.approx(1.0 / hot.axial_loss_time)
+
+
+def test_anode_exchange_cools_the_electrons():
+    """The exchange relaxes the loaned energy toward ``W_b``."""
+    energies = []
+    for exchange in (0.0, 1e8):
+        model = IonizationFront1D.uniform(
+            0.04, 40, velocity_cells=20, anode_exchange=exchange
+        )
+        model.set_state(
+            lambda y: 1e15 * (1 + 1.5 * np.exp(-(((y - 0.02) / 0.004) ** 2)))
+        )
+        energies.append(model.state().electron_energy.max())
+    assert energies[1] < energies[0] - 5.0
