@@ -28,6 +28,7 @@ src/carafe/
   magnetron.py         Magnetron: global model of the HiPIMS ionization region (Ar, metal)
   irm.py               IonizationRegion: time-dependent ionization region model (IRM), fits to pulses
   sputtering.py        sputter yields (Bohdansky, power law, constant), potential emission
+  spoke_sputtering.py  spoke-resolved target diagnostics of DriftFluid2D(metal=...): recorder, phase, Jensen ratio
   fluid1d.py           Fluid1D: implicit 1D drift-diffusion + electron energy + Poisson
   hall.py              HallThruster1D: 1D axial quasineutral Hall thruster model
   front1d.py           IonizationFront1D: 1D azimuthal spoke front, kinetic ions (patchwork 1D)
@@ -84,6 +85,7 @@ rules/                 GitHub branch-protection rulesets for devel and main (JSO
 | `Magnetron`, `TargetMaterial`, `MATERIALS` | magnetron.py | HiPIMS ionization-region global model (e, Ar, Ar+, M, M+), sputter wind | `steady_state`, `pulse`, `current_scan`, `scan`, `diagnostics`, `calibrate_heating` |
 | `IonizationRegion`, `IRMTarget`, `load_case` | irm.py | time-dependent IRM driven by a measured current waveform; fitting | `evolve`, `fit`, `diagnostics`; `load_case(csv)` |
 | sputter yields | sputtering.py | `BohdanskyYield`, `PowerLawYield`, `ConstantYield`, `as_yield`, `potential_emission_yield` | callables of energy (eV) |
+| `TargetRecorder`, `sputtering_report`, `SputteringReport` | spoke_sputtering.py | cathode flux, energy and sputtered flux per species along `y` and time; spoke mode, phase, modulation, shares, Jensen ratio | `dataset`; `spoke_phase`, `jensen_ratio`, `phase_average` |
 | `Fluid1D`, `FluidSpecies`, `Boundary`, `PotentialBoundary`, `FluidState` | fluid1d.py | implicit 1D fluid (Scharfetter-Gummel fluxes, Newton, backward Euler) | `pack`, `step`, `advance`, `steady_state`, `state`, `set_boundary`, `balance` |
 | `HallThruster1D`, `HallState` | hall.py | Boeuf-Garrigues / LANDMARK-style 1D Hall thruster | `initial_state`, `run`, `stable_step`; `HallState.specific_impulse` |
 | `IonizationFront1D`, `FrontState` | front1d.py | spoke front along the racetrack: kinetic ions on (y, v), lumped electrons, Poisson | `uniform`, `step`, `run`, `front_position`, `to_dataset` |
