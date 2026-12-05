@@ -5,6 +5,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `carafe.spoke_sputtering`: what a rotating spoke does to the sputtering of the target, from a
+  `DriftFluid2D(metal=...)` run. `TargetRecorder` (a `run` callback) records the cathode budget
+  per ion species along `y`, the electron density at a probe row and the ionization per unit
+  area; `spoke_phase` gives the dominant mode, its phase velocity and the spoke phase of every
+  point; `modulation_depth`, `excess_share`, `window_share` and `phase_average` read the flux,
+  energy and sputtered flux against it; `jensen_ratio` is `<Y(E) Gamma> / (Y(<E>) <Gamma>)`,
+  the bias of a mean-value (0D, IRM) model, split into the correlation of yield and flux and
+  the concavity of the yield; `sputtering_report` collects them over a window.
+
 ### Changed
 
 - `GasDynamics` is as fast as the former array code on uniform grids, or faster:
