@@ -15,6 +15,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   energy and sputtered flux against it; `jensen_ratio` is `<Y(E) Gamma> / (Y(<E>) <Gamma>)`,
   the bias of a mean-value (0D, IRM) model, split into the correlation of yield and flux and
   the concavity of the yield; `sputtering_report` collects them over a window.
+- `GasWindow`: the gas side of a coupling on windows. It advances `GasDynamics` over a
+  window with a plasma model's window averages (the ionization sink, the atoms that leave
+  the target: returned ions and sputtered metal, the ion friction) given as plain arrays,
+  and hands back the densities and the temperature. picnic's `GasWindowCoupling` uses it;
+  `GasCoupledDriftFluid` now does too.
 
 ### Changed
 

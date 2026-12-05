@@ -1,4 +1,19 @@
-"""The drift fluid and the gas dynamics together: depletion and refill from a gas model.
+"""The gas dynamics on windows, with the averages of a plasma model: depletion and refill.
+
+`GasWindow` is the gas side of a coupling by operator splitting on windows: a plasma model
+(this package's drift fluid, or a kinetic code such as picnic) advances over a window with the
+gas frozen, hands over what it did to the gas averaged over the window, and `GasWindow`
+advances `GasDynamics` over the same window with those inputs:
+
+- the atoms the plasma ionized, per m^3 and s, on the gas grid (``sinks``, by species);
+- the atoms that leave the target per m^2 and s (``target_flux``, by species): the ions that
+  reach it come back as argon (``"gas"``), the sputtered atoms are metal (``"metal"``);
+- optionally the ions' mean density and velocity, which drag the gas (`IonExchange` with the
+  frequency ``ion_friction_rate * n_i``).
+
+The plasma model then reads the new densities (`GasWindow.number_density`) and temperature.
+`GasWindow` knows nothing about the plasma model: the inputs are plain arrays on the cells of
+the gas grid (or, for a 1D gas, on a 2D grid whose second axis is averaged over).
 
 `DriftFluid2D` carries the neutral gas as a density ``N`` that ionization depletes and that
 relaxes to its fill value at a fixed ``refill_rate``: a placeholder for the gas flow and the
@@ -8,7 +23,7 @@ of length ``window``:
 
 1. the plasma advances over the window with the gas density of the gas model, depleting it by
    its own ionization (``depletion``) but with no refill;
-2. the gas model advances over the same window with the plasma's ionization averaged over it
+2. the gas model advances over the same window (a `GasWindow`) with the plasma's ionization averaged over it
    as a sink of argon (atoms removed per m^3 and s), the ions that reach the target returned
    as argon atoms from the target wall (``gas_return_flux``), and, if ``ion_exchange`` is
    set, the friction of the ions on the gas (`IonExchange` with the frequency
@@ -30,6 +45,7 @@ velocity are sampled at the end of every plasma step and weighted with its lengt
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -39,11 +55,178 @@ from scope_profiler import profile
 
 from carafe._profiling import _PROFILE_TAGS
 from carafe.driftfluid2d import DriftFluid2D, DriftFluid2DState
-from carafe.gasdynamics import Boundary, GasDynamics, GasState, IonExchange
+from carafe.gasdynamics import GasDynamics, GasState, IonExchange
 
-__all__ = ["CoupledRecord", "GasCoupledDriftFluid"]
+__all__ = ["CoupledRecord", "GasCoupledDriftFluid", "GasWindow"]
 
 _EV_IN_K = ELEMENTARY_CHARGE / BOLTZMANN
+
+
+@dataclass
+class GasWindow:
+    """`GasDynamics` advanced over windows with a plasma model's averages; see the module docstring.
+
+    Args:
+        gas: The gas model on a uniform 1D or 2D grid (a hierarchy of one level, e.g.
+            `GasDynamics.uniform`), its state set.
+        target: The face of the target, a wall: the atoms of ``target_flux`` leave it.
+        ion_friction_rate: The rate coefficient of the friction of the ions on the gas,
+            m^3/s: the collision frequency of an atom is ``ion_friction_rate * n_i``
+            (0: no friction).
+        friction_species: The neutral species the ions drag (``"gas"`` or ``"metal"``).
+    """
+
+    gas: GasDynamics
+    target: str = "x_lower"
+    ion_friction_rate: float = 0.0
+    friction_species: str = "gas"
+    _exchange: IonExchange | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """Check the grid and the target."""
+        hierarchy = self.gas.hierarchy
+        if hierarchy.max_level > 0 or hierarchy.ndim > 2:
+            raise ValueError("the gas model needs a uniform 1D or 2D grid")
+        if self.target not in self.gas.boundaries:
+            raise ValueError(
+                f"the target {self.target!r} is not a face of the gas model with a "
+                f"boundary; those are {sorted(self.gas.boundaries)}"
+            )
+        if self.ion_friction_rate < 0.0:
+            raise ValueError("ion_friction_rate >= 0")
+        self.gas._check_ready()
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The cells of the gas grid along each axis."""
+        return tuple(self.gas.hierarchy.base_shape)
+
+    def on_grid(
+        self, value: np.ndarray | float, weight: np.ndarray | None = None
+    ) -> np.ndarray | float:
+        """``value`` on the gas grid: as it is, or a 2D field averaged along ``y`` for a 1D gas.
+
+        A number stays a number. The average along ``y`` is weighted with ``weight``
+        if given (0 where the weights add up to 0).
+        """
+        if np.ndim(value) == 0:
+            return float(value)
+        value = np.asarray(value, dtype=float)
+        if value.shape == self.shape:
+            return value
+        if self.gas.ndim == 1 and value.ndim == 2 and value.shape[0] == self.shape[0]:
+            if weight is None:
+                return value.mean(axis=1)
+            weight = np.asarray(weight, dtype=float)
+            total = weight.sum(axis=1)
+            return np.where(
+                total > 0.0,
+                (value * weight).sum(axis=1) / np.where(total > 0.0, total, 1.0),
+                0.0,
+            )
+        raise ValueError(
+            f"an input of shape {value.shape} does not fit the gas grid {self.shape}"
+        )
+
+    def _face_value(self, value: np.ndarray | float) -> np.ndarray | float:
+        """A flux on the target face: a number, or an array along ``y`` (its mean for 1D)."""
+        if np.ndim(value) == 0:
+            return float(value)
+        value = np.asarray(value, dtype=float)
+        if self.gas.ndim == 1:
+            return float(value.mean())
+        if value.shape != self.shape[1:]:
+            raise ValueError(
+                f"a flux of shape {value.shape} does not fit the target face "
+                f"{self.shape[1:]}"
+            )
+        return value
+
+    @profile("carafe.GasWindow.advance", tags=_PROFILE_TAGS)
+    @method(
+        equations={
+            "sink": r"\partial_t n_s \mathrel{-}= \bar S_s = \frac{1}{\Delta}\int_t^{t + \Delta} S_s\,dt",
+            "target": r"\Gamma_s(x_0) = \bar\Gamma_s",
+            "exchange": r"\nu_{gi} = k_\mathrm{fr}\,\bar n_i",
+        },
+        order=1,
+        assumptions=(
+            r"Lie splitting on windows $\Delta$: the plasma model's window averages are constant over the window",
+            r"the gas grid is the plasma model's (or its average along $y$ for a 1D gas)",
+        ),
+    )
+    def advance(
+        self,
+        window: float,
+        *,
+        sinks: Mapping[str, np.ndarray | float] | None = None,
+        target_flux: Mapping[str, np.ndarray | float] | None = None,
+        ion_density: np.ndarray | None = None,
+        ion_velocity: Sequence[np.ndarray | float] | None = None,
+        ion_temperature: np.ndarray | float = 300.0,
+    ) -> GasState:
+        """Advance the gas by ``window`` with the plasma model's window averages.
+
+        Args:
+            window: The length of the window (s).
+            sinks: Atoms removed per m^3 and s by species (``"gas"``, ``"metal"``), on the
+                gas grid; the species not given keep their sink.
+            target_flux: Atoms per m^2 and s that leave the target by species: ``"gas"``
+                is the ``gas_return_flux`` of the target wall (the returned ions),
+                ``"metal"`` its ``metal_flux`` (the sputtered atoms); a number or an
+                array along ``y``. The species not given keep their flux.
+            ion_density: The ions' mean density (m^-3) for the friction (only with
+                ``ion_friction_rate``).
+            ion_velocity: The ions' mean velocity components (m/s), as for `IonExchange`.
+            ion_temperature: The ion temperature in K.
+
+        Returns:
+            The gas state at the end of the window.
+        """
+        if window <= 0.0:
+            raise ValueError("window > 0")
+        gas = self.gas
+        for species, rate in (sinks or {}).items():
+            gas.sinks[species] = self.on_grid(rate)
+        if target_flux:
+            boundary = gas.boundaries[self.target]
+            if boundary.kind != "wall":
+                raise ValueError(f"atoms leave the target {self.target!r}: a wall")
+            fields = {"gas": "gas_return_flux", "metal": "metal_flux"}
+            for species, flux in target_flux.items():
+                setattr(boundary, fields[species], self._face_value(flux))
+        if self._exchange is not None:
+            gas.exchange = [e for e in gas.exchange if e is not self._exchange]
+            self._exchange = None
+        if self.ion_friction_rate > 0.0 and ion_density is not None:
+            velocity = tuple(ion_velocity) if ion_velocity is not None else (0.0, 0.0)
+            self._exchange = IonExchange(
+                self.friction_species,
+                self.on_grid(self.ion_friction_rate * np.asarray(ion_density)),
+                tuple(self.on_grid(u, ion_density) for u in velocity),
+                self.on_grid(ion_temperature, ion_density),
+            )
+            gas.exchange.append(self._exchange)
+        return gas.run(gas.time + window)
+
+    def number_density(self, species: str = "gas") -> np.ndarray:
+        """The number density of ``species`` (``"gas"`` or ``"metal"``) on the gas grid (m^-3)."""
+        state = self.gas.state()
+        if species == "gas":
+            return state.gas_number
+        if species == "metal":
+            return state.metal_number
+        raise KeyError(
+            f"the gas model has the species 'gas' and 'metal', not {species!r}"
+        )
+
+    def temperature(self) -> np.ndarray:
+        """The temperature of the gas on its grid (K)."""
+        return self.gas.state().temperature
+
+    def atoms(self, species: str = "gas") -> float:
+        """The atoms of ``species`` in the domain (per m^2 in 1D, per m in 2D)."""
+        return self.gas.totals()[species] / self.gas.masses[species]
 
 
 @dataclass
@@ -86,6 +269,10 @@ class GasCoupledDriftFluid:
             at ``x_lower``.
         ion_exchange: Add the friction of the ions on the gas.
         cfl: The Courant number of the plasma steps.
+
+    Attributes:
+        record: What the run recorded once per window (`CoupledRecord`).
+        gas_window: The gas side of the window coupling (`GasWindow`).
     """
 
     plasma: DriftFluid2D
@@ -95,6 +282,7 @@ class GasCoupledDriftFluid:
     ion_exchange: bool = False
     cfl: float = 0.4
     record: CoupledRecord = field(default_factory=CoupledRecord)
+    gas_window: GasWindow = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Check that the grids match and hand the refill to the gas model."""
@@ -113,30 +301,17 @@ class GasCoupledDriftFluid:
             raise ValueError("a 2D gas model needs the plasma's length_y as its width")
         if self.window <= 0.0:
             raise ValueError("window > 0")
-        if (
-            self.return_ions
-            and gas.boundaries.get("x_lower", Boundary.outflow()).kind != "wall"
+        if self.return_ions and (
+            "x_lower" not in gas.boundaries or gas.boundaries["x_lower"].kind != "wall"
         ):
             raise ValueError("returning the ions needs a wall at the target (x_lower)")
-        gas._check_ready()
+        self.gas_window = GasWindow(
+            gas,
+            ion_friction_rate=plasma.ion_friction_rate if self.ion_exchange else 0.0,
+        )
         plasma.refill_rate = 0.0
 
     # -- the exchange between the grids ------------------------------------------------
-
-    def _to_gas(
-        self, value: np.ndarray, weight: np.ndarray | None = None
-    ) -> np.ndarray:
-        """A plasma field ``(nx, ny)`` on the gas grid (a ``weight``-mean along ``y`` in 1D)."""
-        if self.gas.ndim == 2:
-            return value
-        if weight is None:
-            return value.mean(axis=1)
-        total = weight.sum(axis=1)
-        return np.where(
-            total > 0.0,
-            (value * weight).sum(axis=1) / np.where(total > 0, total, 1),
-            0.0,
-        )
 
     def gas_number(self) -> np.ndarray:
         """The argon number density of the gas model on the plasma's grid (m^-3)."""
@@ -183,7 +358,7 @@ class GasCoupledDriftFluid:
     )
     def advance(self, state: DriftFluid2DState) -> DriftFluid2DState:
         """One window: the plasma, then the gas with the plasma's averages, then ``N``."""
-        plasma, gas = self.plasma, self.gas
+        plasma = self.plasma
         state = self.with_gas(state)
         t_stop = state.time + self.window
         ionized = np.zeros_like(state.electron_density)
@@ -206,29 +381,17 @@ class GasCoupledDriftFluid:
             target += h * self.target_ion_flux(state)
             momentum += h * state.ion_density * state.ion_velocity
             density += h * state.ion_density
-        rate = ionized / self.window
-        gas.sinks["gas"] = self._to_gas(rate)
-        if self.return_ions:
-            flux = target / self.window
-            gas.boundaries["x_lower"].gas_return_flux = (
-                flux if gas.ndim == 2 else float(flux.mean())
-            )
-        if self.ion_exchange:
-            mean_n = density / self.window
-            safe = np.where(density > 0.0, density, 1.0)
-            velocity = np.where(density > 0.0, momentum / safe, 0.0)
-            gas.exchange = [
-                IonExchange(
-                    "gas",
-                    self._to_gas(plasma.ion_friction_rate * mean_n),
-                    (
-                        self._to_gas(velocity[0], mean_n),
-                        self._to_gas(velocity[1], mean_n),
-                    ),
-                    plasma.ion_temperature * _EV_IN_K,
-                )
-            ]
-        gas.run(gas.time + self.window)
+        mean_n = density / self.window
+        safe = np.where(density > 0.0, density, 1.0)
+        velocity = np.where(density > 0.0, momentum / safe, 0.0)
+        self.gas_window.advance(
+            self.window,
+            sinks={"gas": ionized / self.window},
+            target_flux={"gas": target / self.window} if self.return_ions else None,
+            ion_density=mean_n,
+            ion_velocity=(velocity[0], velocity[1]),
+            ion_temperature=plasma.ion_temperature * _EV_IN_K,
+        )
         state = self.with_gas(state)
         gx, _ = plasma.electron_flux(state)
         number = self.gas.state().gas_number

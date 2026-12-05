@@ -34,7 +34,7 @@ src/carafe/
   front1d.py           IonizationFront1D: 1D azimuthal spoke front, kinetic ions (patchwork 1D)
   driftfluid2d.py      DriftFluid2D: axial-azimuthal magnetron drift fluid, spoke diagnostics, linear roots
   driftfluid3d.py      DriftFluid3D: the same with the radial direction and a vector B(x, z)
-  gas_coupling.py      GasCoupledDriftFluid: DriftFluid2D + GasDynamics by operator splitting
+  gas_coupling.py      GasWindow (the gas side of a window coupling, e.g. with picnic), GasCoupledDriftFluid
   gasdynamics.py       GasDynamics: two-species compressible neutral gas on patchwork (1D-3D)
   transport.py         cross-field transport budget from 2D (x, y) moments (any model's output)
   mhd.py               MHD2D: 2.5D ideal/resistive MHD on patchwork, CT via nodal A_z
@@ -93,7 +93,8 @@ rules/                 GitHub branch-protection rulesets for devel and main (JSO
 | `spoke_report`, `fit_mode`, `boeuf_dispersion_roots`, `gradient_drift_roots` | driftfluid2d.py | spoke diagnostics and cold-ion linear theory | |
 | `DriftFluid3D`, `arch_field`, `radial_field` | driftfluid3d.py | 3D drift fluid with a field of any direction | `initial_state`, `step`, `run` |
 | `GasDynamics`, `GasState`, `Boundary` (gas) | gasdynamics.py | Ar + metal compressible gas, HLLC, implicit diffusion/conduction, SSP-RK3 + refluxing | `uniform`, `set_state`, `step`, `run`, `steady_state`, `regrid`, `dataset`, `totals` |
-| `GasCoupledDriftFluid` | gas_coupling.py | plasma and gas advanced alternately over windows | `run`, `advance`, `with_gas` |
+| `GasWindow` | gas_coupling.py | GasDynamics over a window with a plasma model's averages (sinks, target fluxes, ion friction) | `advance`, `number_density`, `temperature`, `atoms` |
+| `GasCoupledDriftFluid` | gas_coupling.py | plasma and gas advanced alternately over windows (through `GasWindow`) | `run`, `advance`, `with_gas` |
 | `MHD2D`, `harris_sheets` | mhd.py | 2.5D MHD on patches, SSP-RK2, HLLD, constrained transport | `orszag_tang`, `rotor`, `blast_wave`, `set_state`, `step`, `run`, `current_tags`, `regrid`, `divergence`, `dataset` |
 | `MHD3D` | mhd3d.py | 3D MHD on patches, edge vector potential | same as MHD2D (fewer test problems) |
 | `LocalDispersion`, `Plasma`, `ColdIons`, `KineticIons` | dispersion/__init__.py | local roots of the gradient-drift instability | `roots`, `scan`; `scan_profile` |
