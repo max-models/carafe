@@ -8,12 +8,14 @@ import warnings
 import numpy as np
 import pytest
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
+from plasmacoll.surfaces import SPUTTER_TARGETS, BohdanskyYield, sputter_yield
 from scipy.integrate import quad
 
 from carafe import ELECTRON, Chamber, GlobalModel, Reaction
 from carafe.magnetron import (
     MATERIALS,
     TITANIUM,
+    YIELD_ANCHOR_ENERGY,
     Magnetron,
     TargetMaterial,
     WindEfficiency,
@@ -407,3 +409,57 @@ def test_the_wind_efficiency_from_the_gas_dynamics_matches_its_deficit() -> None
     assert model.boundaries["x_lower"].metal_flux == fluxes[0]
     assert model.boundaries["x_upper"].pressure == magnetron.pressure
     assert model.hierarchy.bounds[0][1] == magnetron.region_height
+
+
+def test_the_materials_take_their_yields_from_the_formulas() -> None:
+    for material in MATERIALS.values():
+        anchor = YIELD_ANCHOR_ENERGY
+        assert isinstance(material.argon_yield, BohdanskyYield)
+        assert material.sputter_yield("Ar+", anchor) > 0.3
+        assert material.sputter_yield("M+", anchor) > 0.3
+        # M2+ sputter as the metal atom at their energy
+        assert material.sputter_yield("M2+", 2 * anchor) == pytest.approx(
+            material.sputter_yield("M+", 2 * anchor)
+        )
+        assert material.sputter_yield("Ar+", 10.0) == 0.0
+        # a singly charged metal ion emits nothing from its own target, a doubly charged one does
+        assert material.secondary_yield("M+") == 0.0
+        assert material.secondary_yield("M2+") > 0.0
+        assert 0.05 < material.secondary_yield("Ar+") < 0.15
+        assert material.second_ionization_energy > material.ionization_energy
+    copper = MATERIALS["Cu"]
+    assert copper.sputter_yield("Ar+", 500.0) == pytest.approx(2.0)
+    assert copper.secondary_yield("M2+") == pytest.approx(
+        0.032 * (0.78 * 20.29 - 2 * 4.65)
+    )
+    with pytest.raises(ValueError, match="unknown ion"):
+        copper.sputter_yield("He+", 100.0)
+    with pytest.raises(ValueError, match="unknown ion"):
+        copper.secondary_yield("He+")
+    with pytest.raises(ValueError, match="second ionization"):
+        dataclasses.replace(copper, second_ionization_energy=1.0)
+    with pytest.raises(ValueError, match="secondary"):
+        dataclasses.replace(copper, double_secondary=-0.1)
+    with pytest.raises(ValueError, match="sputter yield"):
+        dataclasses.replace(copper, argon_yield=-1.0)
+    # numbers still work, as yields independent of the energy
+    plain = TargetMaterial("X", 10.0, 7.0, 1, 0.5, 0.2, 0.1, 0.0, 1e-15)
+    assert plain.sputter_yield("Ar+", 123.0) == 0.5
+    assert plain.second_ionization_energy is None
+
+
+def test_the_materials_take_their_target_data_from_plasmacoll() -> None:
+    for name, target in SPUTTER_TARGETS.items():
+        material = MATERIALS[name]
+        assert material.mass_u == target.mass_u
+        assert material.surface_binding_energy == target.surface_binding_energy
+        assert material.work_function == target.work_function
+        for ion, projectile in (("Ar+", "Ar"), ("M+", name)):
+            law = sputter_yield(projectile, name, law="bohdansky", angular=False)
+            energies = np.array([50.0, 300.0, 1000.0])
+            np.testing.assert_allclose(
+                material.sputter_yield(ion, energies), law(energies)
+            )
+    assert MATERIALS["Au"].sputter_yield("Ar+", YIELD_ANCHOR_ENERGY) == pytest.approx(
+        2.4
+    )

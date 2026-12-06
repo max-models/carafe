@@ -20,7 +20,6 @@ export default defineDocs({
 			'carafe.neutralizer': 'Neutralizer',
 			'carafe.driver': 'RF driver (0D)',
 			'carafe.magnetron': 'Magnetron',
-			'carafe.sputtering': 'Sputter yields',
 			'carafe.spoke_sputtering': 'Spoke sputtering',
 			'carafe.irm': 'Ionization region model',
 			'carafe.fluid1d': 'Fluid 1D',

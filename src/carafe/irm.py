@@ -42,7 +42,7 @@ at their temperature; the cold gas flows in from the bulk at the filling density
 ``n_0 v_C / 4 S_BP``, so with no plasma ``n_Ar = n_0``. Metastables reaching the
 target (area ``S_RT``) are quenched to ``Ar``. At the target an ion of charge ``Z``
 arrives with the energy ``Z e (1 - f) V_D`` (the cathode fall), sputters
-``Y(E)`` metal atoms (per ion species, `carafe.sputtering`) and emits ``gamma`` secondary electrons,
+``Y(E)`` metal atoms (per ion species, `plasmacoll.surfaces`) and emits ``gamma`` secondary electrons,
 which become hot electrons; the argon ions return as ``Ar_h`` and the metal ions
 stay on the target. Argon ions that leave for the bulk return as ``Ar_w`` with the
 probability ``warm_return``. After the end of the pulse (``pulse_end``) no ion is
@@ -119,6 +119,7 @@ import numpy as np
 import xarray as xr
 from methodcard import method
 from plasmacoll.constants import BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE
+from plasmacoll.surfaces import SurfaceYield, surface_yield
 from plasmacoll.units import convert_units, to_array, to_unit, unit_field
 from scipy.integrate import solve_ivp
 from scipy.optimize import least_squares
@@ -138,7 +139,6 @@ from carafe.magnetron import (
 )
 from carafe.reactions import Reaction
 from carafe.species import Species
-from carafe.sputtering import SputterYield, as_yield
 
 __all__ = [
     "ARGON_METASTABLE_ENERGY",
@@ -216,7 +216,7 @@ class IRMTarget:
             sputter yields).
         second_ionization_energy: ``M+ -> M2+`` in eV; the material's if ``None``.
         argon_yield: The sputter yield of ``Ar+`` and ``Ar2+`` (at twice the energy), a
-            `carafe.sputtering.SputterYield` of the ion energy; the material's if ``None``.
+            `plasmacoll.surfaces.SurfaceYield` of the ion energy; the material's if ``None``.
         metal_yield: The sputter yield of ``M+`` and ``M2+`` (at twice the energy); the
             material's if ``None``.
         secondary: Secondary electrons emitted per ion, by role: ``"Ar+"``,
@@ -230,8 +230,8 @@ class IRMTarget:
 
     material: TargetMaterial = COPPER
     second_ionization_energy: float | None = unit_field("eV", None)
-    argon_yield: SputterYield | None = None
-    metal_yield: SputterYield | None = None
+    argon_yield: SurfaceYield | None = None
+    metal_yield: SurfaceYield | None = None
     secondary: Mapping[str, float] = field(
         default_factory=lambda: {"Ar+": 0.07, "Ar2+": 0.3, "M+": 0.0, "M2+": 0.05}
     )
@@ -254,9 +254,13 @@ class IRMTarget:
         if self.second_ionization <= self.material.ionization_energy:
             raise ValueError("the second ionization energy must exceed the first")
         if self.argon_yield is None:
-            object.__setattr__(self, "argon_yield", as_yield(self.material.argon_yield))
+            object.__setattr__(
+                self, "argon_yield", surface_yield(self.material.argon_yield)
+            )
         if self.metal_yield is None:
-            object.__setattr__(self, "metal_yield", as_yield(self.material.self_yield))
+            object.__setattr__(
+                self, "metal_yield", surface_yield(self.material.self_yield)
+            )
         if self.sputtered_temperature <= 0.0:
             raise ValueError("sputtered_temperature must be > 0")
 
@@ -273,7 +277,7 @@ class IRMTarget:
     def sputter_yield(self, projectile: str, energy: float) -> float:
         """Atoms sputtered per ion of ``projectile`` (``"Ar"`` or ``"M"``) at ``energy`` eV."""
         model = self.argon_yield if projectile == "Ar" else self.metal_yield
-        return float(cast(SputterYield, model)(energy))
+        return float(cast(SurfaceYield, model)(energy))
 
 
 #: A copper target. The second ionization energy is data; the sputter yields are the

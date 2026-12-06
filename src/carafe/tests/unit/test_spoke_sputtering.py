@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import xarray as xr
+from plasmacoll.surfaces import PowerLawYield
 
 from carafe.driftfluid2d import DriftFluid2D, exponential_field
 from carafe.magnetron import MATERIALS
@@ -18,7 +19,6 @@ from carafe.spoke_sputtering import (
     sputtering_report,
     window_share,
 )
-from carafe.sputtering import PowerLawYield
 
 LENGTH = 0.08
 MODE = 3

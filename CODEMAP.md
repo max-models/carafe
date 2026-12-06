@@ -27,7 +27,6 @@ src/carafe/
   neutralizer.py       gas / beam-driven plasma neutralizer: beam charge states + global model
   magnetron.py         Magnetron: global model of the HiPIMS ionization region (Ar, metal)
   irm.py               IonizationRegion: time-dependent ionization region model (IRM), fits to pulses
-  sputtering.py        sputter yields (Bohdansky, power law, constant), potential emission
   spoke_sputtering.py  spoke-resolved target diagnostics of DriftFluid2D(metal=...): recorder, phase, Jensen ratio
   fluid1d.py           Fluid1D: implicit 1D drift-diffusion + electron energy + Poisson
   hall.py              HallThruster1D: 1D axial quasineutral Hall thruster model
@@ -82,9 +81,8 @@ rules/                 GitHub branch-protection rulesets for devel and main (JSO
 | `GlobalState` | global_model.py | result: densities, `T_e`, every term | `to_dataset`, `ionization_degree`, `electronegativity` |
 | `RFDriver`, `Coil`, `DriverState` | driver.py | 0D inductive driver: global model + transformer (Piejak) coupling | `solve`, `scan`, `couple`; `DriverState.efficiency`, `coil_current` |
 | `Neutralizer`, `FastBeam`, `GasProfile`, `BeamCrossSections` | neutralizer.py | beam charge-state fractions along the channel, plasma made by the beam, fixed-point iteration | `solve`, `scan`, `beam_sources`, `plasma_model`, `local_plasma` |
-| `Magnetron`, `TargetMaterial`, `MATERIALS` | magnetron.py | HiPIMS ionization-region global model (e, Ar, Ar+, M, M+), sputter wind | `steady_state`, `pulse`, `current_scan`, `scan`, `diagnostics`, `calibrate_heating` |
+| `Magnetron`, `TargetMaterial`, `MATERIALS` | magnetron.py | HiPIMS ionization-region global model (e, Ar, Ar+, M, M+), sputter wind; yields and target data from `plasmacoll.surfaces` | `steady_state`, `pulse`, `current_scan`, `scan`, `diagnostics`, `calibrate_heating` |
 | `IonizationRegion`, `IRMTarget`, `load_case` | irm.py | time-dependent IRM driven by a measured current waveform; fitting | `evolve`, `fit`, `diagnostics`; `load_case(csv)` |
-| sputter yields | sputtering.py | `BohdanskyYield`, `PowerLawYield`, `ConstantYield`, `as_yield`, `potential_emission_yield` | callables of energy (eV) |
 | `TargetRecorder`, `sputtering_report`, `SputteringReport` | spoke_sputtering.py | cathode flux, energy and sputtered flux per species along `y` and time; spoke mode, phase, modulation, shares, Jensen ratio | `dataset`; `spoke_phase`, `jensen_ratio`, `phase_average` |
 | `Fluid1D`, `FluidSpecies`, `Boundary`, `PotentialBoundary`, `FluidState` | fluid1d.py | implicit 1D fluid (Scharfetter-Gummel fluxes, Newton, backward Euler) | `pack`, `step`, `advance`, `steady_state`, `state`, `set_boundary`, `balance` |
 | `HallThruster1D`, `HallState` | hall.py | Boeuf-Garrigues / LANDMARK-style 1D Hall thruster | `initial_state`, `run`, `stable_step`; `HallState.specific_impulse` |
@@ -122,7 +120,7 @@ root finder), `evolve(times)` or `scan(parameter, values)`. `RFDriver`, `Neutral
 `Magnetron` each build a `GlobalModel` internally (`model()` / `plasma_model()`) and wrap
 it: RFDriver adds the transformer circuit, Neutralizer iterates beam fractions
 (`plasmacoll.charge_state_fractions`) and plasma to a fixed point in `solve`, Magnetron adds
-target currents, sputtering (sputtering.py) and the sputter wind. `IonizationRegion` (irm.py)
+target currents, sputtering (the yields of `plasmacoll.surfaces`) and the sputter wind. `IonizationRegion` (irm.py)
 is a separate time-dependent ODE model integrated with scipy, not a GlobalModel.
 
 1D/2D implicit fluids. `Fluid1D` and `spatial.Fluid` share the structure: `pack(...)` builds
@@ -175,7 +173,7 @@ from these cards.
 - Change the 0D solver -> `GlobalModel.steady_state`, `GlobalModel.evolve`.
 - Transformer / coil model of the 0D driver -> driver.py (`transformer_impedance`, `nagaoka_coefficient`, `plasma_conductivity`).
 - Beam charge states, neutralizer gas profile -> neutralizer.py (`Neutralizer.fractions`, `GasProfile.knudsen`).
-- Target material, sputter yields, secondary electrons -> magnetron.py (`MATERIALS`, `TargetMaterial`), sputtering.py.
+- Target material, sputter yields, secondary electrons -> magnetron.py (`MATERIALS`, `TargetMaterial`); the yield laws and target data are `plasmacoll.surfaces`.
 - HiPIMS pulse fitting to measured currents -> irm.py (`IonizationRegion.fit`, `load_case`), data in examples/data/.
 - 1D fluid boundaries or fluxes -> fluid1d.py (`Boundary`, `scharfetter_gummel`, `Fluid1D.set_boundary`).
 - Spoke model physics (mobility, Hall tensor, secondary emission) -> driftfluid2d.py (`DriftFluid2D`, `_DriftFluidCore`), 3D field shapes -> driftfluid3d.py (`arch_field`, `mobility_tensor`).
