@@ -46,7 +46,7 @@ temperature), the radial structure of the plasma and the ionization zones
 the fits of Lieberman and Lichtenberg, *Principles of Plasma Discharges and
 Materials Processing*, 2nd ed., ch. 3; the metal ionization rate is the Lotz
 approximation (Lotz, *Z. Phys.* 206, 205, 1967) averaged over a Maxwellian in
-closed form. The sputter yields are functions of the ion energy (`carafe.sputtering`:
+closed form. The sputter yields are functions of the ion energy (`plasmacoll.surfaces`:
 Bohdansky's formula, evaluated at ``ion_energy``) and the secondary electron yields
 Baragiola's empirical potential emission, from the ionization energies and the work
 function. Every other number (the factor ``Q`` of the yields, the charge-exchange rate,
@@ -76,6 +76,15 @@ from plasmacoll.constants import (
     ELECTRON_MASS,
     ELEMENTARY_CHARGE,
 )
+from plasmacoll.surfaces import (
+    ATOMS,
+    SPUTTER_TARGETS,
+    BohdanskyYield,
+    SurfaceYield,
+    potential_emission_yield,
+    sputter_yield,
+    surface_yield,
+)
 from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
@@ -98,12 +107,6 @@ from carafe.global_model import (
 )
 from carafe.reactions import Reaction
 from carafe.species import ELECTRON, Species
-from carafe.sputtering import (
-    BohdanskyYield,
-    SputterYield,
-    as_yield,
-    potential_emission_yield,
-)
 
 __all__ = [
     "COPPER",
@@ -321,7 +324,7 @@ class TargetMaterial:
         mass_u: The atomic mass in u.
         ionization_energy: The first ionization energy in eV.
         outer_electrons: The electrons of the outer shell in the Lotz formula.
-        argon_yield: Atoms sputtered per ``Ar+``: a `carafe.sputtering.SputterYield` of the
+        argon_yield: Atoms sputtered per ``Ar+``: a `plasmacoll.surfaces.SurfaceYield` of the
             ion energy (eV), or a number for the same yield at every energy.
         self_yield: Atoms sputtered per metal ion (self-sputtering), a yield model or a
             number; the doubly charged ions sputter with it at their (double) energy.
@@ -346,8 +349,8 @@ class TargetMaterial:
     mass_u: float = field(metadata=unit_metadata("u"))
     ionization_energy: float = field(metadata=unit_metadata("eV"))
     outer_electrons: int
-    argon_yield: SputterYield | float
-    self_yield: SputterYield | float
+    argon_yield: SurfaceYield | float
+    self_yield: SurfaceYield | float
     argon_secondary: float
     self_secondary: float
     charge_exchange: float = field(metadata=unit_metadata("m^3 / s"))
@@ -377,9 +380,9 @@ class TargetMaterial:
     def sputter_yield(self, ion: str, energy: np.ndarray | float) -> np.ndarray | float:
         """Atoms sputtered per ion ``ion`` (``"Ar+"``, ``"M+"`` or ``"M2+"``) of ``energy`` eV."""
         if ion == "Ar+":
-            return as_yield(self.argon_yield)(energy)
+            return surface_yield(self.argon_yield)(energy)
         if ion in ("M+", "M2+"):
-            return as_yield(self.self_yield)(energy)
+            return surface_yield(self.self_yield)(energy)
         raise ValueError(f"unknown ion {ion!r}: Ar+, M+ or M2+")
 
     def secondary_yield(self, ion: str) -> float:
@@ -394,48 +397,70 @@ class TargetMaterial:
         return yields[ion]
 
 
-#: The argon atom: atomic number and mass (u).
-_ARGON_Z, _ARGON_MASS_U = 18, 39.948
-#: The energy (eV) of the ions at which the yields of `MATERIALS` are anchored.
+#: The energy (eV) of the ions at which the Bohdansky yields of `MATERIALS` are anchored,
+#: as in `plasmacoll.surfaces.sputter_yield`.
 YIELD_ANCHOR_ENERGY = 500.0
+
+#: The targets that `plasmacoll.surfaces.SPUTTER_TARGETS` lacks: the atomic number, the
+#: mass (u), ``U_s`` and ``W`` (eV) and the ``Ar+`` and self-sputter yields at 500 eV.
+_OTHER_TARGETS: dict[str, tuple[int, float, float, float, tuple[float, float]]] = {
+    "Au": (79, 196.967, 3.81, 5.1, (2.4, 3.2)),
+    "Mo": (42, 95.95, 6.82, 4.6, (0.80, 0.85)),
+    "Nb": (41, 92.906, 7.57, 4.3, (0.60, 0.65)),
+}
+
+
+def _target_data(name: str) -> tuple[float, float, float, SurfaceYield, SurfaceYield]:
+    """The mass (u), ``U_s``, ``W`` and the ``Ar+`` and self-sputter yields of a target.
+
+    From `plasmacoll.surfaces.SPUTTER_TARGETS` (Bohdansky's law at normal incidence)
+    where it has the target, else `BohdanskyYield` anchored at the yields of
+    `_OTHER_TARGETS` at `YIELD_ANCHOR_ENERGY`.
+    """
+    if name in SPUTTER_TARGETS:
+        target = SPUTTER_TARGETS[name]
+        return (
+            target.mass_u,
+            target.surface_binding_energy,
+            target.work_function,
+            sputter_yield("Ar", name, law="bohdansky", angular=False),
+            sputter_yield(name, name, law="bohdansky", angular=False),
+        )
+    z, mass_u, binding, work_function, (argon, self_) = _OTHER_TARGETS[name]
+    return (
+        mass_u,
+        binding,
+        work_function,
+        BohdanskyYield.anchored(
+            *ATOMS["Ar"], z, mass_u, binding, YIELD_ANCHOR_ENERGY, argon
+        ),
+        BohdanskyYield.anchored(
+            z, mass_u, z, mass_u, binding, YIELD_ANCHOR_ENERGY, self_
+        ),
+    )
 
 
 def _material(
     name: str,
-    z: int,
-    mass_u: float,
     ionization_energies: tuple[float, float],
     outer_electrons: tuple[int, int],
-    surface_binding_energy: float,
-    work_function: float,
     excitation_energy: float,
-    yields_at_500: tuple[float, float],
 ) -> TargetMaterial:
     """A target material of the table below.
 
-    The sputter yields are `BohdanskyYield` of ``Ar+`` and of the metal on the target,
-    anchored at ``yields_at_500`` atoms per ion at 500 eV; the secondary electron yields
-    are `potential_emission_yield` of argon's, the first and the second ionization energy.
+    The sputter yields and the target data are `_target_data`; the secondary electron
+    yields are `potential_emission_yield` of argon's, the first and the second
+    ionization energy.
     """
+    mass_u, binding, work_function, argon_yield, self_yield = _target_data(name)
     first, second = ionization_energies
-    argon, self_ = yields_at_500
     return TargetMaterial(
         name=name,
         mass_u=mass_u,
         ionization_energy=first,
         outer_electrons=outer_electrons[0],
-        argon_yield=BohdanskyYield.anchored(
-            _ARGON_Z,
-            _ARGON_MASS_U,
-            z,
-            mass_u,
-            surface_binding_energy,
-            YIELD_ANCHOR_ENERGY,
-            argon,
-        ),
-        self_yield=BohdanskyYield.anchored(
-            z, mass_u, z, mass_u, surface_binding_energy, YIELD_ANCHOR_ENERGY, self_
-        ),
+        argon_yield=argon_yield,
+        self_yield=self_yield,
         argon_secondary=float(
             potential_emission_yield(ARGON_IONIZATION_ENERGY, work_function)
         ),
@@ -445,54 +470,38 @@ def _material(
         ion_outer_electrons=outer_electrons[1],
         double_secondary=float(potential_emission_yield(second, work_function)),
         excitation_energy=excitation_energy,
-        surface_binding_energy=surface_binding_energy,
+        surface_binding_energy=binding,
         work_function=work_function,
     )
 
 
 #: The targets of the spoke literature.
 #:
-#: Data: the atomic numbers and masses, the first and second ionization energies (eV, NIST
-#: Atomic Spectra Database), the surface binding energies (the sublimation energies of
-#: Kittel's table of cohesive energies, eV) and the work functions (polycrystalline, CRC
-#: Handbook, eV). Derived from them: the sputter thresholds (`bohdansky_threshold`) and
-#: the secondary electron yields (`potential_emission_yield`, Baragiola's formula: ``Ar+``
-#: about 0.1, ``M+`` none, ``M2+`` 0.06 for Ti to 0.2 for Cu; good to a factor of about
-#: two, and without the kinetic emission).
+#: Data: the first and second ionization energies (eV, NIST Atomic Spectra Database). The
+#: atomic masses, the surface binding energies, the work functions and the sputter yields
+#: (Bohdansky's formula at normal incidence) are those of
+#: `plasmacoll.surfaces.SPUTTER_TARGETS` for Al, Cr, Cu and Ti, and of `_OTHER_TARGETS`
+#: (the same sources) for Au, Mo and Nb. Derived from them: the secondary electron yields
+#: (`potential_emission_yield`, Baragiola's formula: ``Ar+`` about 0.1, ``M+`` none,
+#: ``M2+`` 0.06 for Ti to 0.2 for Cu; good to a factor of about two, and without the
+#: kinetic emission).
 #:
-#: PLACEHOLDERS, not checked against a source: the factor ``Q`` of the sputter yields,
-#: anchored at the ``Ar+`` and self-sputter yields at 500 eV as remembered from the tables of
-#: Laegreid and Wehner (*J. Appl. Phys.* 32, 365, 1961) and Matsunami et al. (*At. Data
-#: Nucl. Data Tables* 31, 1, 1984) (Ar+: Al 1.05, Cr 1.18, Cu 2.0, Ti 0.51, Au 2.4, Mo 0.80,
-#: Nb 0.60; the self-sputter yields guessed of the same order); replace by Eckstein's fitted
-#: ``Q`` and ``E_th`` (Topics Appl. Phys. 110, 2007), Yamamura and Tawara (1996), SRIM or
-#: Depla and Mahieu (2008). The outer-shell electron counts of the Lotz formula (``M`` and
-#: ``M+``: the outermost subshell only), the lumped excitation level (the resonance lines,
-#: roughly) and the charge-exchange rate are placeholders too.
+#: PLACEHOLDERS, not checked against a source: the anchors of the sputter yields at 500 eV
+#: (see `plasmacoll.surfaces.SPUTTER_TARGETS`; Au 2.4, Mo 0.80, Nb 0.60 per Ar+ as
+#: remembered from Laegreid and Wehner 1961 and Matsunami et al. 1984, the self-sputter
+#: yields guessed of the same order). The outer-shell electron counts of the Lotz formula
+#: (``M`` and ``M+``: the outermost subshell only), the lumped excitation level (the
+#: resonance lines, roughly) and the charge-exchange rate are placeholders too.
 MATERIALS: dict[str, TargetMaterial] = {
     m.name: m
     for m in (
-        _material(
-            "Al", 13, 26.982, (5.986, 18.83), (1, 2), 3.39, 4.28, 3.1, (1.05, 0.9)
-        ),
-        _material(
-            "Cr", 24, 51.996, (6.767, 16.49), (1, 5), 4.10, 4.5, 3.0, (1.18, 1.1)
-        ),
-        _material(
-            "Cu", 29, 63.546, (7.726, 20.29), (1, 10), 3.49, 4.65, 3.8, (2.0, 2.2)
-        ),
-        _material(
-            "Ti", 22, 47.867, (6.828, 13.58), (2, 1), 4.85, 4.33, 3.3, (0.51, 0.45)
-        ),
-        _material(
-            "Au", 79, 196.967, (9.226, 20.52), (1, 10), 3.81, 5.1, 4.6, (2.4, 3.2)
-        ),
-        _material(
-            "Mo", 42, 95.95, (7.092, 16.16), (1, 5), 6.82, 4.6, 3.2, (0.80, 0.85)
-        ),
-        _material(
-            "Nb", 41, 92.906, (6.759, 14.32), (1, 4), 7.57, 4.3, 3.0, (0.60, 0.65)
-        ),
+        _material("Al", (5.986, 18.83), (1, 2), 3.1),
+        _material("Cr", (6.767, 16.49), (1, 5), 3.0),
+        _material("Cu", (7.726, 20.29), (1, 10), 3.8),
+        _material("Ti", (6.828, 13.58), (2, 1), 3.3),
+        _material("Au", (9.226, 20.52), (1, 10), 4.6),
+        _material("Mo", (7.092, 16.16), (1, 5), 3.2),
+        _material("Nb", (6.759, 14.32), (1, 4), 3.0),
     )
 }
 

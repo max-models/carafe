@@ -23,6 +23,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The sputter and secondary electron yields come from `plasmacoll.surfaces`:
+  `carafe.sputtering` is gone (`BohdanskyYield`, `PowerLawYield`, `ConstantYield`,
+  `potential_emission_yield`, `bohdansky_threshold`, `reduced_energy` and
+  `krc_nuclear_stopping` are plasmacoll's; `SputterYield` is `plasmacoll.surfaces.SurfaceYield`
+  and `as_yield` is `plasmacoll.surfaces.surface_yield`). The masses, surface binding
+  energies, work functions and Bohdansky yields of Al, Cr, Cu and Ti in `MATERIALS` are those
+  of `plasmacoll.surfaces.SPUTTER_TARGETS` (`sputter_yield(..., law="bohdansky",
+  angular=False)`); Au, Mo and Nb keep their own. The yields, the `Magnetron` states and the
+  `IonizationRegion` pulses are unchanged to the last digit. A yield returns an array for a
+  scalar energy.
 - `GasDynamics` is as fast as the former array code on uniform grids, or faster:
   a compiled MUSCL–HLLC sweep (`gas_sweep`, Pyccel with a NumPy version; the
   transverse axes merged into one call), the implicit diffusion and conduction on

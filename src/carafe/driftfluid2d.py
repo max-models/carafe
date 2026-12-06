@@ -29,7 +29,7 @@ al. 2019 and Boeuf 2022/2023). Species:
   neutral atoms ``M`` sputtered from the cathode by the ion fluxes into it,
   ``Gamma_M = sum_s Y_s(E_s) |Gamma_s|`` over ``Ar+``, ``M+`` and ``M2+``
   (self-sputtering by the metal ions), with the yields functions of the ion energy at the
-  cathode (`carafe.sputtering`: Bohdansky's formula; ``E_s = Z_s e`` times the cathode
+  cathode (`plasmacoll.surfaces`: Bohdansky's formula; ``E_s = Z_s e`` times the cathode
   fall, see ``ion_energy``), carried away from the cathode as a beam at the speed
   ``metal_speed`` or diffusing (``metal_transport``), ionized by electron impact (the Lotz
   rate by default; its energy is an electron energy loss) and by charge exchange with
@@ -145,13 +145,13 @@ import scipy.sparse.linalg as spla
 import xarray as xr
 from methodcard import ConvergenceProblem, Rule, method
 from plasmacoll.constants import ATOMIC_MASS, ELECTRON_MASS, ELEMENTARY_CHARGE
+from plasmacoll.surfaces import BohdanskyYield, potential_emission_yield
 from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
 from scope_profiler import profile
 
 from carafe._profiling import _PROFILE_TAGS
 from carafe.datasets import variable
 from carafe.magnetron import TargetMaterial, lotz_ionization
-from carafe.sputtering import BohdanskyYield, potential_emission_yield
 
 if TYPE_CHECKING:
     from carafe.driftfluid3d import DriftFluid3DState

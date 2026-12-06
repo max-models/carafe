@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from plasmacoll.constants import ATOMIC_MASS, BOLTZMANN, ELEMENTARY_CHARGE
+from plasmacoll.surfaces import ConstantYield, PowerLawYield
 
 from carafe.irm import (
     COPPER_TARGET,
@@ -20,7 +21,6 @@ from carafe.irm import (
     waveform,
 )
 from carafe.magnetron import COPPER, lotz_ionization
-from carafe.sputtering import ConstantYield, PowerLawYield
 
 E = ELEMENTARY_CHARGE
 pytestmark = pytest.mark.filterwarnings("ignore:.*placeholders, not data")
