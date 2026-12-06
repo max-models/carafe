@@ -5,7 +5,7 @@ import pytest
 
 from carafe import DriftFluid2D
 from carafe.driftfluid2d import exponential_field
-from carafe.gas_coupling import GasCoupledDriftFluid
+from carafe.gas_coupling import GasCoupledDriftFluid, GasWindow
 from carafe.gasdynamics import ARGON_MASS, Boundary, GasDynamics
 
 BOLTZMANN = 1.380649e-23
@@ -113,3 +113,82 @@ def test_two_dimensional_gas():
     assert gas_state.gas_number.shape == (12, 4)
     assert np.allclose(state.gas_density, gas_state.gas_number)
     assert gas_state.gas_number.min() < PRESSURE / (BOLTZMANN * 300.0)
+
+
+# -- the gas side of a window coupling, alone ----------------------------------------
+
+
+def test_gas_window_checks_its_inputs():
+    with pytest.raises(ValueError, match="uniform 1D or 2D"):
+        model = gas()
+        model.hierarchy.add_patch(1, ((0, 4),))
+        GasWindow(model)
+    with pytest.raises(ValueError, match="not a face"):
+        GasWindow(gas(), target="y_lower")
+    with pytest.raises(ValueError, match="ion_friction_rate"):
+        GasWindow(gas(), ion_friction_rate=-1.0)
+    window = GasWindow(gas())
+    with pytest.raises(ValueError, match="window > 0"):
+        window.advance(0.0)
+    with pytest.raises(ValueError, match="does not fit the gas grid"):
+        window.advance(1e-7, sinks={"gas": np.ones(5)})
+    with pytest.raises(KeyError, match="'gas' and 'metal'"):
+        window.number_density("argon")
+    with pytest.raises(ValueError, match="a wall"):
+        GasWindow(_outflow_left()).advance(1e-7, target_flux={"gas": 1e20})
+    with pytest.raises(ValueError, match="target face"):
+        GasWindow(gas(ny=4)).advance(1e-7, target_flux={"gas": np.ones(3)})
+
+
+def test_gas_window_removes_the_sink_and_adds_the_target_flux():
+    """A closed box: the atoms change by the target flux less the sink, to rounding."""
+    window = GasWindow(gas(diffusion=0.3))
+    before = {species: window.atoms(species) for species in ("gas", "metal")}
+    sink = np.linspace(0.0, 2e21, 12)
+    returned, sputtered, length = 3e19, 1e19, 4e-7
+    for _ in range(3):
+        window.advance(
+            length / 3,
+            sinks={"gas": sink},
+            target_flux={"gas": returned, "metal": sputtered},
+        )
+    removed = sink.sum() * GAP / 12 * length
+    assert before["gas"] - window.atoms("gas") == pytest.approx(
+        removed - returned * length, rel=1e-9
+    )
+    assert window.atoms("metal") - before["metal"] == pytest.approx(
+        sputtered * length, rel=1e-9
+    )
+    assert window.number_density("metal").max() > 0.0
+    assert window.temperature().shape == (12,)
+
+
+def test_a_two_dimensional_sink_is_averaged_for_a_one_dimensional_gas():
+    window = GasWindow(gas(), ion_friction_rate=1e-15)
+    sink = np.zeros((12, 4))
+    sink[:, 0] = 4e21
+    before = window.atoms()
+    velocity = np.full((12, 4), 1e3)
+    window.advance(
+        1e-7,
+        sinks={"gas": sink},
+        target_flux={"gas": np.zeros(4)},
+        ion_density=np.full((12, 4), 1e16),
+        ion_velocity=(velocity, 0.0 * velocity),
+    )
+    assert before - window.atoms() == pytest.approx(1e21 * GAP * 1e-7, rel=1e-9)
+    assert len(window.gas.exchange) == 1
+    # the friction pushes the gas along the ions
+    assert window.gas.state().u.mean() > 0.0
+    # the next window without ions drops the exchange
+    window.advance(1e-7)
+    assert window.gas.exchange == []
+
+
+def test_a_uniform_gas_without_a_plasma_stays_uniform():
+    window = GasWindow(gas(ny=4))
+    for _ in range(3):
+        window.advance(1e-7, sinks={"gas": np.zeros((12, 4))})
+    number = window.number_density()
+    assert number.shape == (12, 4)
+    assert np.ptp(number) <= 1e-12 * number.mean()

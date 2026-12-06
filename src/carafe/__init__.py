@@ -67,7 +67,7 @@ from carafe.fluid1d import (
     PotentialBoundary,
 )
 from carafe.front1d import FrontState, IonizationFront1D
-from carafe.gas_coupling import GasCoupledDriftFluid
+from carafe.gas_coupling import GasCoupledDriftFluid, GasWindow
 from carafe.gasdynamics import GasDynamics, GasState
 from carafe.global_model import (
     Chamber,
@@ -121,6 +121,7 @@ __all__ = [
     "FluidState",
     "FrontState",
     "GasCoupledDriftFluid",
+    "GasWindow",
     "GasDynamics",
     "GasState",
     "GasTemperature",
