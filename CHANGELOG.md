@@ -561,6 +561,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The Joule heating of `DriftFluid2D` and `DriftFluid3D` takes the E x B drift off the face
+  fluxes before it averages them onto the cells. The E x B drift does no work, but its face
+  fluxes times the cell field did not cancel. With a Hall parameter in the hundreds, this gave
+  a spurious heating or cooling several times the real one (-4 to +6 times it on a smooth field
+  with `h` = 176). At 2e18 m^-3 it cooled single cells to the `T_e` floor within 200 ns and
+  broke the run: potentials of kV, `T_e` at its ceiling.
 - `Plasma.electron_flow`: the equilibrium Pedersen velocity had the wrong sign; it is
   `+(nu / omega_ce) v_0y`, toward the anode along the force `-e E_0` (a correction of a few
   percent of `v_0y` in the Pedersen convection of the local relation).

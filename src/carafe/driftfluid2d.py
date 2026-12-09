@@ -53,7 +53,16 @@ end values outside ``0.5 .. 100 eV`` so no rate grows with a runaway ``T_e``, th
 energy loss is treated implicitly (the explicit update is stiff: the heating of a
 weakly magnetised, high-field cell is 1e11 eV/s per electron), and the cathode emits a
 *prescribed net electron current* ``cathode_current_density`` as in Boeuf's PIC (a fixed
-``gamma`` is an avalanche whenever ``gamma M >= 1``, with ``M`` about 170 here).
+``gamma`` is an avalanche whenever ``gamma M >= 1``, with ``M`` about 170 here). The Joule
+heating ``-Gamma . E`` leaves out the E x B drift, which does no work but whose face fluxes
+times the cell field do not cancel (`DriftFluid2D._joule_heating`).
+
+At the densities of a dc magnetron (1e17 to 1e18 m^-3) the Debye length no longer cuts off the
+short wavelengths, and nothing else in the model does (no finite Larmor radius, no electron
+inertia). The fastest-growing mode is then at the grid scale: a 2-cell mode in ``y`` grows to
+kV within about 400 ns from a seed of 2.4e18 m^-3 on 32 x 32 cells. The Bohm-like frequency
+(``bohm = 1``, ``nu = omega_ce / 16``, near the effective Hall parameter measured in magnetrons)
+damps it; ``bohm = 0.1`` only delays it (to about 600 ns).
 
 Formulation: **full Poisson, semi-implicit**, not quasi-neutral. The cathode
 sheath and the plasma-wall boundaries are then part of the solution and no
@@ -2112,6 +2121,31 @@ class DriftFluid2D(_DriftFluidCore):
             du["nm"] = du["nm"] - doubled
             du["nm2"] = du["nm2"] + doubled
 
+    # -- time stepping -----------------------------------------------------------------
+
+    def _joule_heating(self, gam_x, gam_y, aux, fields) -> np.ndarray:
+        """``-Gamma . E`` on the cells (eV m^-3 s^-1), without the E x B drift.
+
+        The E x B part of the flux, ``mu_perp h n (E_y, -E_x)``, does no work: ``-Gamma . E``
+        of it is zero in the continuum. Its face fluxes times the cell field are not, and with
+        ``h`` in the hundreds the remainder outweighs the Joule heating, cools single cells
+        to ``TE_FLOOR`` and breaks the run at densities of 1e17 m^-3 and more. It is
+        therefore taken off the faces before the fluxes are averaged onto the cells; what
+        is left is the Pedersen part (``mu_perp (n E + grad p)``) and the diamagnetic drift.
+        The electrode faces keep their boundary fluxes.
+        """
+        n_xf, n_yf, mu_xf, h_xf, mu_yf, h_yf = aux[:6]
+        ex_xf, ey_xf, ex_yf, ey_yf, ecx, ecy = fields
+        exb_x = mu_xf * h_xf * n_xf * ey_xf
+        if not self.periodic_x:
+            exb_x[0] = exb_x[-1] = 0.0
+        exb_y = -mu_yf * h_yf * n_yf * ex_yf
+        gx = gam_x - exb_x
+        gy = gam_y - exb_y
+        gcx = 0.5 * (gx[:-1] + gx[1:])
+        gcy = 0.5 * (gy + np.roll(gy, -1, axis=1))
+        return -(gcx * ecx + gcy * ecy)
+
     # -- the right-hand side -----------------------------------------------------------
 
     def _rhs(self, u: dict, phi_prev: np.ndarray, dtau: float):
@@ -2141,7 +2175,7 @@ class DriftFluid2D(_DriftFluidCore):
             ne, ni, te, gas_c, dtau, gam_ix, gam_iy, prev, metal_ions
         )
         fields = self._fields(phi)
-        gam_x, gam_y, _ = self._electron_like_flux(ne, te, fields, gas_c, lagged=prev)
+        gam_x, gam_y, aux = self._electron_like_flux(ne, te, fields, gas_c, lagged=prev)
         if not self.periodic_x:
             gam_x[0] = self._cathode_flux(
                 gam_ix[0],
@@ -2194,9 +2228,7 @@ class DriftFluid2D(_DriftFluidCore):
             div_q = (self._divx @ q_x.ravel() + self._divy @ q_y.ravel()).reshape(
                 ne.shape
             )
-            gcx = 0.5 * (gam_x[:-1] + gam_x[1:])
-            gcy = 0.5 * (gam_y + np.roll(gam_y, -1, axis=1))
-            joule = -(gcx * ecx + gcy * ecy)
+            joule = self._joule_heating(gam_x, gam_y, aux, fields)
             metal_atoms, metal_ions_1 = u.get("M"), u.get("nm") if "nm2" in u else None
             loss = self._energy_loss(ne, te, gas, gas_argon, metal_atoms, metal_ions_1)
             du["w"] = -div_q + self.heating_scale * joule - loss
@@ -2218,8 +2250,6 @@ class DriftFluid2D(_DriftFluidCore):
             if key in du:
                 du[key] = du[key] + source
         return du, phi
-
-    # -- time stepping -----------------------------------------------------------------
 
     def _pack(self, state: DriftFluid2DState) -> dict:
         u = {
