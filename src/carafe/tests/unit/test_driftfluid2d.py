@@ -566,3 +566,25 @@ def test_frozen_responses_change_the_eigenvalues_and_leave_the_model_alone() -> 
             1.0 + 0.1 * np.arange(16)[None, :] / 16
         )
         model.linear_modes(tilted, 2)
+
+
+def test_the_joule_heating_leaves_out_the_work_free_exb_drift() -> None:
+    # uniform n and T_e, so -Gamma . E is the Pedersen heating mu_perp n |E|^2 alone: the
+    # E x B part of the flux does no work, however strongly the field varies in x and y
+    model = uniform_plasma(ny=16, nx=16)
+    x, y = np.meshgrid(model.x, model.y, indexing="ij")
+    phi = (
+        40.0
+        * np.sin(2 * np.pi * x / model.length_x)
+        * np.sin(2 * np.pi * y / model.length_y)
+    )
+    n = np.full((model.nx, model.ny), 1.0e17)
+    te = np.full_like(n, 5.0)
+    gas = np.full_like(n, model.gas_density)
+    fields = model._fields(phi)
+    gam_x, gam_y, aux = model._electron_like_flux(n, te, fields, gas)
+    mu, h = aux[2], aux[3]
+    assert np.ptp(mu) == 0.0 and h.min() > 30.0
+    pedersen = mu.flat[0] * n * (fields[4] ** 2 + fields[5] ** 2)
+    joule = model._joule_heating(gam_x, gam_y, aux, fields)
+    np.testing.assert_allclose(joule, pedersen, rtol=1e-10)

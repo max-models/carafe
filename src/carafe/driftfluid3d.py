@@ -766,9 +766,47 @@ class DriftFluid3D(_DriftFluidCore):
             _tensor_entry(a, b, self._bhat[a], h, mu_perp, mu_par) for b in range(3)
         ]
 
+    def _hall_row(self, a: int, gas_face: np.ndarray) -> list[np.ndarray]:
+        """The antisymmetric (Hall) part ``mu_perp h [b]_x`` of ``M_ab`` on the faces of ``a``."""
+        omega = self._omega[a]
+        nu = np.maximum(self._k0 * gas_face + self._bohm_nu(omega), 1.0)
+        mu_perp = E * nu / (ELECTRON_MASS * (nu**2 + omega**2))
+        h = omega / nu
+        row = []
+        for b in range(3):
+            if b == a:
+                row.append(np.zeros_like(mu_perp * h))
+            else:
+                c, sign = _HALL[(a, b)]
+                row.append(sign * mu_perp * h * self._bhat[a][c])
+        return row
+
     def _face(self, a: int, values: np.ndarray) -> np.ndarray:
         """``values`` (on the faces of axis ``a``, flat) shaped as the faces."""
         return values.reshape(self._face_shape[a])
+
+    def _joule_heating(self, gam, n_faces, faces, cells, gas) -> np.ndarray:
+        """``-Gamma . E`` on the cells (eV m^-3 s^-1), without the E x B drift.
+
+        As `carafe.driftfluid2d.DriftFluid2D._joule_heating`: the E x B part of the flux,
+        ``-mu_perp h n b x E``, does no work, but its face fluxes times the cell field do not
+        cancel, so it is taken off the faces (not the electrode faces) before the fluxes are
+        averaged onto the cells.
+        """
+        joule = np.zeros(self.n)
+        for a in range(3):
+            gas_face = self._face(a, self._avg[a] @ gas.ravel())
+            hall = self._hall_row(a, gas_face)
+            exb = -sum(hall[b] * n_faces[a] * faces[a][b] for b in range(3))
+            exb = np.broadcast_to(exb, self._face_shape[a]).copy()
+            if a == 0:
+                exb[[0, -1]] = 0.0
+            if a == 2 and self.z_boundary == "closed":
+                exb[:, :, [0, -1]] = 0.0
+            g = np.moveaxis(gam[a] - exb, a, 0)
+            centre = np.moveaxis(0.5 * (g[:-1] + g[1:]), 0, a)
+            joule = joule - centre * cells[a]
+        return joule
 
     def _fields(self, phi: np.ndarray):
         """``(E_face, E_cell)``: ``E_face[a][b]`` on the faces of axis ``a``, ``E_cell[b]``."""
@@ -994,7 +1032,7 @@ class DriftFluid3D(_DriftFluidCore):
             ne, ni, te, dtau, ion_fluxes, rows, positive, lagged
         )
         faces, cells = self._fields(phi)
-        gam, _, _ = self._electron_like_flux(ne, te, faces, rows, positive)
+        gam, n_faces, _ = self._electron_like_flux(ne, te, faces, rows, positive)
         gam[0][0] = self._cathode_flux(ion_fluxes[0][0], ne, te, rows, lagged)
         gam[0][-1] = self._anode_flux(ne, te, rows, lagged)
         rate = self.ionization_rate(te) * gas * ne
@@ -1013,11 +1051,7 @@ class DriftFluid3D(_DriftFluidCore):
                 gam[0][0] - emitted
             )
             q[0][-1] = 2.0 * te[-1].mean() * np.maximum(gam[0][-1], 0.0)
-            joule = np.zeros_like(ne)
-            for a in range(3):
-                g = np.moveaxis(gam[a], a, 0)
-                centre = np.moveaxis(0.5 * (g[:-1] + g[1:]), 0, a)
-                joule = joule - centre * cells[a]
+            joule = self._joule_heating(gam, n_faces, faces, cells, gas_c)
             loss = self._energy_loss(ne, te, gas, gas_c)
             du["w"] = -self._divergence(q) + self.heating_scale * joule - loss
             te_up = te * 1.001
