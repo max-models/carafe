@@ -792,6 +792,7 @@ class MHD2D:
                 "fx": np.empty((7, cells[0] - 3, cells[1])),
                 "fy": np.empty((7, cells[0], cells[1] - 3)),
                 "ez": np.empty((nx + 1, ny + 1)),
+                "bad": np.zeros(1, dtype=np.int64),
                 "start": {},
             }
             self._work[key] = work
@@ -808,7 +809,8 @@ class MHD2D:
         """
         dx, dy = self.hierarchy.spacing(patch.level)
         work = self._buffers(patch)
-        bad = mhd_primitive(
+        work["bad"][0] = 0
+        mhd_primitive(
             *(patch.field(self.names[name]).local_with_halos for name in CONSERVED),
             patch.field(self.potential).local_with_halos,
             dx,
@@ -819,8 +821,9 @@ class MHD2D:
             work["bxf"],
             work["byf"],
             work["ecc"],
+            work["bad"],
         )
-        return work["prim"], work["bxf"], work["byf"], int(bad)
+        return work["prim"], work["bxf"], work["byf"], int(work["bad"][0])
 
     # The right-hand side -------------------------------------------------------#
     def _current(self, bxf: np.ndarray, byf: np.ndarray, level: int) -> np.ndarray:
@@ -938,7 +941,9 @@ class MHD2D:
         self._check_ready()
         hierarchy = self.hierarchy
         smallest = np.inf
-        out = np.empty(2)  # the largest rate and the smallest density of a patch
+        # the largest rate and the smallest density of a patch; the identities
+        # of the atomic maxima and minima the CUDA version accumulates into
+        out = np.array([0.0, np.inf])
         for patch in hierarchy.local_patches:
             dx, dy = hierarchy.spacing(patch.level)
             mhd_rate(

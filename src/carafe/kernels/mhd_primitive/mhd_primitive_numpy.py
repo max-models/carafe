@@ -26,8 +26,9 @@ def mhd_primitive(
     bxf: np.ndarray,
     byf: np.ndarray,
     ecc: np.ndarray,
-) -> int:
-    """Write the primitive variables and face fields; return the bad cells."""
+    bad: np.ndarray,
+) -> None:
+    """Write the primitive variables and face fields and the bad cells to ``bad[0]``."""
     bxf[...] = (az[:, 1:] - az[:, :-1]) / dy + b0x
     byf[...] = -(az[1:, :] - az[:-1, :]) / dx + b0y
     bx = 0.5 * (bxf[:-1] + bxf[1:])
@@ -39,5 +40,5 @@ def mhd_primitive(
     for row, value in enumerate((rho, u, v, w, p, bx, by, bz)):
         prim[row] = value
     ecc[...] = bx * v - by * u
-    bad = ~((rho > 0.0) & (p > 0.0)) | ~np.all(np.isfinite(prim), axis=0)
-    return int(np.count_nonzero(bad))
+    wrong = ~((rho > 0.0) & (p > 0.0)) | ~np.all(np.isfinite(prim), axis=0)
+    bad[0] = np.count_nonzero(wrong)

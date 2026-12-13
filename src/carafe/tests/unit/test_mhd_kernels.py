@@ -113,10 +113,11 @@ def _primitive_both(fields, az):
             bxf = np.full((nx + 1, ny), np.nan)
             byf = np.full((nx, ny + 1), np.nan)
             ecc = np.full(SHAPE, np.nan)
-            bad = mhd_primitive(
-                *fields, az, 0.1, 0.2, 0.3, -0.4, GAMMA, prim, bxf, byf, ecc
+            bad = np.zeros(1, dtype=np.int64)
+            mhd_primitive(
+                *fields, az, 0.1, 0.2, 0.3, -0.4, GAMMA, prim, bxf, byf, ecc, bad
             )
-            results.append((bad, prim, bxf, byf, ecc))
+            results.append((int(bad[0]), prim, bxf, byf, ecc))
     return results
 
 
