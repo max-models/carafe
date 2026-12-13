@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- CUDA versions of carafe's seven kernels: `ct_contact`, `gas_sweep`, `mhd_conductive`,
+  `mhd_primitive`, `mhd_rate`, `mhd_resistive` and `mhd_sweep`, one thread per cell, face
+  or node and the same arithmetic as the Pyccel ones (the kernel tests compare them to
+  1e-12). Two signatures make room for them: `mhd_primitive` writes the number of bad
+  cells to a one-element array instead of returning it (a kernel cannot return a value)
+  and `mhd_rate` accumulates into `out` with atomics, so its caller sets `out` to
+  `[0, inf]`. The models still build NumPy arrays, so the device path is reached only by
+  passing CuPy arrays to the kernels; the `xp` port of `mhd.py`, `mhd3d.py` and
+  `gasdynamics.py` is the next step.
 - `carafe.spoke_sputtering`: what a rotating spoke does to the sputtering of the target, from a
   `DriftFluid2D(metal=...)` run. `TargetRecorder` (a `run` callback) records the cathode budget
   per ion species along `y`, the electron density at a probe row and the ionization per unit

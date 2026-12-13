@@ -37,8 +37,9 @@ def mhd_primitive(
     bxf: "float[:,:]",
     byf: "float[:,:]",
     ecc: "float[:,:]",
-) -> int:
-    """Write the primitive variables and face fields; return the bad cells (see the module)."""
+    bad: "int[:]",
+) -> None:
+    """Write the primitive variables, the face fields and the bad cells to ``bad[0]``."""
     nx = rho.shape[0]
     ny = rho.shape[1]
     for i in range(nx + 1):
@@ -47,7 +48,7 @@ def mhd_primitive(
     for i in range(nx):
         for j in range(ny + 1):
             byf[i, j] = -(az[i + 1, j] - az[i, j]) / dx + b0y
-    bad = 0
+    count = 0
     for i in range(nx):
         for j in range(ny):
             r = rho[i, j]
@@ -72,7 +73,7 @@ def mhd_primitive(
             prim[7, i, j] = b
             ecc[i, j] = bx * v - by * u
             if not (r > 0.0 and p > 0.0):
-                bad += 1
+                count += 1
             elif not (
                 finite(r)
                 and finite(u)
@@ -83,5 +84,5 @@ def mhd_primitive(
                 and finite(by)
                 and finite(b)
             ):
-                bad += 1
-    return bad
+                count += 1
+    bad[0] = count

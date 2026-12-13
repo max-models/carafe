@@ -151,12 +151,18 @@ GasDynamics over windows.
 Compiled kernels. `src/carafe/kernels/<name>/__init__.py` exposes `kernel`, built by
 `KERNEL_PACKAGE.from_folder(...)` (`kernels/__init__.py`, a `cunumpy.kernels.KernelPackage`):
 the Pyccel file is compiled on first call and cached (`CARAFE_KERNEL_CACHE`, default
-`~/.cache/carafe/kernels`), the NumPy file is the fallback. No CUDA versions
-(`missing_cuda="fallback"`). Only mhd.py, mhd3d.py and gasdynamics.py use kernels.
+`~/.cache/carafe/kernels`), the NumPy file is the fallback. Every folder also has a CUDA
+version (`<name>_cuda.cu`, one thread per cell, face or node) that runs when the arrays
+are CuPy arrays; `mhd_primitive` writes its bad-cell count to a one-element array and
+`mhd_rate` accumulates into `out` with atomics, so its caller sets `out` to `[0, inf]`.
+Only mhd.py, mhd3d.py and gasdynamics.py use kernels, and they still build NumPy arrays
+(`np.`, never `xp.`), so the device path is reached only by passing CuPy arrays to the
+kernels directly: the `xp` port of those three files is the next step.
 
 MPI. Only the patchwork-based models: parallel over patches (a patch is never split);
 reductions (stable step, totals) use `hierarchy.comm.allreduce` with `maybempi.MPI`,
-imported lazily inside the methods. Everything else is serial. No GPU paths.
+imported lazily inside the methods. Everything else is serial. No GPU paths in the
+models yet; the kernels are ready for them.
 
 Profiling. Coarse operations carry `@profile(..., tags=_PROFILE_TAGS)` from scope-profiler;
 the "carafe" tag is opt-in (registered in `__init__.py` and as an entry point in
