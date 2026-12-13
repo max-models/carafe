@@ -36,7 +36,7 @@ def _block(seed=1):
 def _both(kernel, shape, *args):
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             out = np.full(shape, np.nan)
             kernel(*args, out)
             results.append(out)
@@ -81,7 +81,7 @@ def test_orszag_tang_steps_agree():
 
     states = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             model = MHD2D.orszag_tang(32)
             for _ in range(5):
                 model.step()
@@ -108,7 +108,7 @@ def _primitive_both(fields, az):
     nx, ny = SHAPE
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             prim = np.full((8, nx, ny), np.nan)
             bxf = np.full((nx + 1, ny), np.nan)
             byf = np.full((nx, ny + 1), np.nan)
@@ -146,7 +146,7 @@ def test_rate_matches_numpy():
     fields, az = _conserved()
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             out = np.full(2, np.nan)
             mhd_rate(*fields, az, 2, 0.1, 0.2, 0.3, -0.4, GAMMA, out)
             results.append(out)
@@ -163,7 +163,7 @@ def test_resistive_matches_numpy():
     ez0 = rng.normal(size=(nx - 3, ny - 3))
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             fx, fy, ez = fx0.copy(), fy0.copy(), ez0.copy()
             mhd_resistive(prim, bxf, byf, 0.1, 0.2, 0.05, fx, fy, ez)
             results.append((fx, fy, ez))
@@ -182,7 +182,7 @@ def test_conductive_matches_numpy():
     fy0 = rng.normal(size=(7, nx, ny - 3))
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             fx, fy = fx0.copy(), fy0.copy()
             mhd_conductive(prim, bxf, byf, 0.1, 0.2, 0.3, 0.01, fx, fy)
             results.append((fx, fy))
@@ -204,7 +204,7 @@ def test_resistive_conductive_steps_agree(options):
 
     states = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation):
+        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
             if "field" in options:  # walls and gravity
                 model = MHD2D.rayleigh_taylor(8, **options)
             else:
