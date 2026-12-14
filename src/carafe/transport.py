@@ -171,22 +171,24 @@ def momentum_budget(
     with np.errstate(divide="ignore", invalid="ignore"):
         convective_point = (nux * nuy / n).where(n > 0, 0.0)
     x = np.asarray(ds["x"].values, dtype=float) if "x" in ds.coords else None
-    if integrated:
+    if integrated and x is None:
+        raise ValueError("integrated=True needs the x coordinate")
+
+    def integrate(da: xr.DataArray) -> xr.DataArray:
         if x is None:
             raise ValueError("integrated=True needs the x coordinate")
+        axis = da.dims.index("x")
+        values = cumulative_trapezoid(da.values, x, axis=axis, initial=0.0)
+        return xr.DataArray(values, dims=da.dims, coords=da.coords)
 
-        def integrate(da: xr.DataArray) -> xr.DataArray:
-            axis = da.dims.index("x")
-            values = cumulative_trapezoid(da.values, x, axis=axis, initial=0.0)
-            return xr.DataArray(values, dims=da.dims, coords=da.coords)
+    def integrate_derivative(da: xr.DataArray) -> xr.DataArray:
+        # integral of factor * d_x(da): the boundary term minus the integral
+        # against d_x(factor), so da is not differentiated
+        edge = factor * da
+        boundary = edge - edge.isel(x=0)
+        return boundary - integrate(da * factor.differentiate("x"))
 
-        def integrate_derivative(da: xr.DataArray) -> xr.DataArray:
-            # integral of factor * d_x(da): the boundary term minus the integral
-            # against d_x(factor), so da is not differentiated
-            edge = factor * da
-            boundary = edge - edge.isel(x=0)
-            return boundary - integrate(da * factor.differentiate("x"))
-
+    if integrated:
         convective_values = convective_point.mean("y")
         pressure_values = second - convective_values
         pressure = integrate_derivative(pressure_values)
@@ -214,8 +216,7 @@ def momentum_budget(
             "convective": convective,
             "sum": total,
             "residual": flux - total,
-            "hall_parameter": np.abs(momentum_integrated)
-            / np.abs(flux).where(np.abs(flux) > 0),
+            "hall_parameter": abs(momentum_integrated) / abs(flux).where(abs(flux) > 0),
         }
     )
     if spoke_modes is not None:
