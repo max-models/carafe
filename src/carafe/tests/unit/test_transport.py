@@ -7,7 +7,12 @@ import pytest
 import xarray as xr
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 
-from carafe.transport import loop_identity, mode_fluxes, momentum_budget
+from carafe.transport import (
+    loop_identity,
+    mode_fluxes,
+    momentum_budget,
+    momentum_transfer_frequency,
+)
 
 E = ELEMENTARY_CHARGE
 B = 0.02
@@ -160,3 +165,60 @@ def test_mode_fluxes_resolve_the_single_wave() -> None:
     )
     # n ~ cos(k y), phi ~ cos(k y + phase): the density lags the potential by phase
     assert modes["phase"].sel(m=2).isel(t=0).values == pytest.approx(0.6, rel=1e-6)
+
+
+def test_integrated_budget_uses_the_boundary_stress() -> None:
+    ds = _moments(collisions=True, nt=3)
+    budget = momentum_budget(ds, collision_frequency=NU, integrated=True)
+    assert budget["flux"].attrs["units"] == "1/(m s)"
+    scale = float(np.abs(budget["exb"]).max())
+    assert float(np.abs(budget["residual"]).max()) < 0.05 * scale
+    # the stress integral over the whole x range is the boundary value of
+    # factor * M_xy, with no derivative of M_xy taken
+    xy = ds["moment_xy"].mean("y")
+    factor = -ELECTRON_MASS / (-E * B)
+    expected = factor * (xy - xy.isel(x=0))
+    assert budget["stress"].isel(x=-1).values == pytest.approx(
+        expected.isel(x=-1).values, rel=1e-10, abs=1e-9 * scale
+    )
+    # pressure and convective still sum to the stress
+    assert (
+        float(
+            np.abs(budget["stress"] - budget["pressure"] - budget["convective"]).max()
+        )
+        < 1e-9 * scale
+    )
+
+
+def test_smoothing_is_an_odd_centred_average_and_keeps_the_identity() -> None:
+    ds = _moments()
+    plain = momentum_budget(ds, collision_frequency=NU)
+    smooth = momentum_budget(ds, collision_frequency=NU, smooth=5)
+    assert float(
+        np.abs(smooth["sum"] - smooth["flux"] + smooth["residual"]).max()
+    ) == pytest.approx(0.0, abs=1e-9 * float(np.abs(smooth["flux"]).max()))
+    assert smooth["flux"].shape == plain["flux"].shape
+    assert np.isfinite(smooth["residual"].values).all()
+    with pytest.raises(ValueError, match="odd"):
+        momentum_budget(ds, smooth=4)
+    with pytest.raises(ValueError, match="odd"):
+        momentum_budget(ds, smooth=0)
+
+
+def test_momentum_transfer_frequency_is_the_maxwellian_rate() -> None:
+    from plasmacoll import CrossSection
+
+    cross_section = CrossSection.constant(1e-19)
+    temperature = 2.0
+    gas_density = 1e20
+    nu = momentum_transfer_frequency(gas_density, temperature, cross_section)
+    expected = (
+        gas_density
+        * 1e-19
+        * np.sqrt(8.0 * temperature * ELEMENTARY_CHARGE / (np.pi * ELECTRON_MASS))
+    )
+    assert float(nu) == pytest.approx(expected, rel=2e-3)
+    profile = momentum_transfer_frequency(
+        np.array([1e20, 2e20]), np.array([1.0, 4.0]), cross_section
+    )
+    assert profile.shape == (2,)
