@@ -30,12 +30,22 @@ run has none.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import xarray as xr
 from methodcard import method
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
+from plasmacoll.rates import rate_coefficient
+from plasmacoll.units import to_array
+from scipy.integrate import cumulative_trapezoid
 
-__all__ = ["loop_identity", "mode_fluxes", "momentum_budget"]
+__all__ = [
+    "loop_identity",
+    "mode_fluxes",
+    "momentum_budget",
+    "momentum_transfer_frequency",
+]
 
 E = ELEMENTARY_CHARGE
 
@@ -118,6 +128,8 @@ def momentum_budget(
     charge: float | None = None,
     collision_frequency: float | xr.DataArray = 0.0,
     spoke_modes: int | None = None,
+    smooth: int | None = None,
+    integrated: bool = False,
 ) -> xr.Dataset:
     """The terms of the ``y``-averaged momentum identity as fluxes across ``B``.
 
@@ -130,11 +142,18 @@ def momentum_budget(
     ``spoke_modes`` the ``E x B`` term is also given as ``exb_spoke`` (modes
     ``|m| <= spoke_modes``) and ``exb_rest``. ``hall_parameter`` is
     ``|<n u_y>| / |<n u_x>|``, the effective Hall parameter (Bohm: 16).
+
+    ``smooth`` (an odd number of cells) applies a centred box average along ``x`` to
+    the terms. ``integrated=True`` returns the terms integrated over ``x`` from the first
+    node (units ``1/(m s)``); the stress terms are integrated by parts from the second
+    moment, so no derivative of the noisy moment is taken.
     """
     ds, index = _species(ds, species)
     mass, charge = _mass_charge(ds, index, mass, charge)
     b = _b_field(ds)
     n, nux, nuy = ds["density"], ds["flux_x"], ds["flux_y"]
+    if smooth is not None and (int(smooth) < 1 or int(smooth) % 2 == 0):
+        raise ValueError("smooth must be an odd number of cells >= 1")
     flux = nux.mean("y")
     momentum = nuy.mean("y")
     exb = _correlation(n, ds["e_field_y"]) / b
@@ -151,9 +170,40 @@ def momentum_budget(
     second = ds["moment_xy"].mean("y")
     with np.errstate(divide="ignore", invalid="ignore"):
         convective_point = (nux * nuy / n).where(n > 0, 0.0)
-    convective = factor * convective_point.mean("y").differentiate("x")
-    pressure = factor * (second - convective_point.mean("y")).differentiate("x")
-    stress = pressure + convective
+    x = np.asarray(ds["x"].values, dtype=float) if "x" in ds.coords else None
+    if integrated and x is None:
+        raise ValueError("integrated=True needs the x coordinate")
+
+    def integrate(da: xr.DataArray) -> xr.DataArray:
+        if x is None:
+            raise ValueError("integrated=True needs the x coordinate")
+        axis = da.dims.index("x")
+        values = cumulative_trapezoid(da.values, x, axis=axis, initial=0.0)
+        return xr.DataArray(values, dims=da.dims, coords=da.coords)
+
+    def integrate_derivative(da: xr.DataArray) -> xr.DataArray:
+        # integral of factor * d_x(da): the boundary term minus the integral
+        # against d_x(factor), so da is not differentiated
+        edge = factor * da
+        boundary = edge - edge.isel(x=0)
+        return boundary - integrate(da * factor.differentiate("x"))
+
+    if integrated:
+        convective_values = convective_point.mean("y")
+        pressure_values = second - convective_values
+        pressure = integrate_derivative(pressure_values)
+        convective = integrate_derivative(convective_values)
+        stress = pressure + convective
+        flux = integrate(flux)
+        exb = integrate(exb)
+        collisional = integrate(collisional)
+        inertial = integrate(inertial)
+        momentum_integrated = integrate(momentum)
+    else:
+        convective = factor * convective_point.mean("y").differentiate("x")
+        pressure = factor * (second - convective_point.mean("y")).differentiate("x")
+        stress = pressure + convective
+        momentum_integrated = momentum
     total = exb + collisional + inertial + stress
     out = xr.Dataset(
         {
@@ -166,18 +216,68 @@ def momentum_budget(
             "convective": convective,
             "sum": total,
             "residual": flux - total,
-            "hall_parameter": np.abs(momentum) / np.abs(flux).where(np.abs(flux) > 0),
+            "hall_parameter": abs(momentum_integrated) / abs(flux).where(abs(flux) > 0),
         }
     )
     if spoke_modes is not None:
         spoke = _correlation(n, ds["e_field_y"], slice(0, spoke_modes + 1)) / b
+        if integrated:
+            spoke = integrate(spoke)
         out["exb_spoke"] = spoke
         out["exb_rest"] = exb - spoke
+    if smooth is not None and int(smooth) > 1:
+        window = int(smooth)
+        for name in list(out.data_vars):
+            if name == "hall_parameter":
+                continue
+            out[name] = (
+                out[name]
+                .rolling(x=window, center=True, min_periods=1)
+                .mean()
+                .transpose(*out[name].dims)
+            )
+        out["hall_parameter"] = (
+            out["hall_parameter"]
+            .rolling(x=window, center=True, min_periods=1)
+            .mean()
+            .transpose("t", "x")
+            if "t" in out["hall_parameter"].dims
+            else out["hall_parameter"]
+            .rolling(x=window, center=True, min_periods=1)
+            .mean()
+        )
+    units = "1/(m s)" if integrated else "1/(m^2 s)"
     for name in out.data_vars:
         if name != "hall_parameter":
-            out[name].attrs["units"] = "1/(m^2 s)"
+            out[name].attrs["units"] = units
     out.attrs = {"mass": mass, "charge": charge}
     return out.transpose("t", "x", ...) if "t" in out.dims else out
+
+
+def momentum_transfer_frequency(
+    gas_density: Any,
+    electron_temperature: Any,
+    cross_section: Any,
+    *,
+    reduced_mass: float = ELECTRON_MASS,
+    incident_mass: float | None = None,
+) -> Any:
+    """The electron-neutral momentum-transfer frequency ``nu = n_g <sigma_m v>`` (1/s).
+
+    The Monte Carlo collisions' rate for the momentum-transfer cross section
+    ``cross_section`` (a `plasmacoll.CrossSection`, lab or centre-of-mass frame as in
+    `plasmacoll.rate_coefficient`) at electron temperature ``electron_temperature``
+    (eV) and neutral gas density ``gas_density`` (m^-3), both possibly arrays on the
+    grid. The result broadcasts over ``gas_density`` and ``electron_temperature``.
+    """
+    density = to_array(gas_density, "1/m^3", "gas_density")
+    rate = rate_coefficient(
+        cross_section,
+        electron_temperature,
+        reduced_mass,
+        incident_mass=incident_mass,
+    )
+    return np.asarray(density) * np.asarray(rate)
 
 
 @method(
