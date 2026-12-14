@@ -54,7 +54,7 @@ predictions this serves are in the spokes3d transport theory notes
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 import numpy as np
@@ -157,6 +157,7 @@ class Plasma:
     electron_collision_frequency: float = unit_field("1 / s", 0.0)
     ionization_frequency: float = unit_field("1 / s", 0.0)
     curl_free_field: bool = False
+    temperature_length: float = unit_field("m", np.inf)
 
     def __post_init__(self) -> None:
         """Convert the units."""
@@ -181,9 +182,16 @@ class Plasma:
 
     @property
     def electron_flow(self) -> tuple[float, float]:
-        """Equilibrium electron velocity ``(v_0x, v_0y)``: ``E x B`` + diamagnetic, Pedersen."""
+        """Equilibrium electron velocity ``(v_0x, v_0y)``: ``E x B`` + diamagnetic, Pedersen.
+
+        The diamagnetic drift includes the electron temperature gradient,
+        ``-(T_e / e) / L_T`` with ``L_T = T_e / T_e'``.
+        """
         te = self.electron_temperature  # eV, so T_e / e = te volts
-        v0y = -(self.e_field + te / self.density_length) / self.b_field
+        v0y = (
+            -(self.e_field + te / self.density_length + te / self.temperature_length)
+            / self.b_field
+        )
         # the y balance m nu v_0y = e B v_0x: the Pedersen drift along the force -e E_0
         v0x = (self.electron_collision_frequency / self.omega_ce) * v0y
         return v0x, v0y
@@ -367,7 +375,14 @@ class LocalDispersion:
         # the equilibrium flow of Plasma.electron_flow and Plasma.flow_shear at these fields
         omega_ce = E * b_field / ELECTRON_MASS
         nu = p.electron_collision_frequency
-        v0y = -(e_field + p.electron_temperature / p.density_length) / b_field
+        v0y = (
+            -(
+                e_field
+                + p.electron_temperature / p.density_length
+                + p.electron_temperature / p.temperature_length
+            )
+            / b_field
+        )
         v0x = (nu / omega_ce) * v0y
         shear = -v0y / p.field_length + (e_field / b_field) / p.e_field_length
         wt = omega - kx * v0x - ky * v0y
@@ -583,18 +598,23 @@ def scan_profile(
     quasineutral: bool = False,
     branch: str = "drift",
     max_roots: int = 12,
+    kx: float = 0.0,
 ) -> xr.Dataset:
-    """The selected branch along a 1D profile at one ``k_y``.
+    """The selected branch along a 1D profile at one ``(k_x, k_y)``.
 
     ``profile`` has ``x`` (m) and the variables ``density`` (m^-3), ``e_field`` (V/m),
     ``b_field`` (T) and ``electron_temperature`` (eV); the gradient lengths come from
-    centred differences. ``ions`` default to cold argon; ``branch`` as in
+    centred differences. If it has ``ion_flow`` (m/s, along ``x``), that profile is used
+    as the ions' equilibrium flow (the Doppler term); otherwise ``ions`` keeps its
+    uniform flow. ``ions`` default to cold argon; ``branch`` as in
     `LocalDispersion.scan`. Returns ``growth_rate``, ``frequency`` and
     ``phase_speed`` on ``x``, every root as ``omega_re`` and ``omega_im`` on ``(x, root)``,
-    and the lengths used. ``ky`` (1/m) and ``electron_collision_frequency``
-    (1/s) also take Quantities or strings such as ``"100 1/m"``.
+    and the lengths used. ``ky`` and ``kx`` (1/m), and
+    ``electron_collision_frequency`` (1/s) also take Quantities or strings such as
+    ``"100 1/m"``.
     """
     ky = to_unit(ky, "1 / m", "ky")
+    kx = to_unit(kx, "1 / m", "kx")
     electron_collision_frequency = to_unit(
         electron_collision_frequency, "1 / s", "electron_collision_frequency"
     )
@@ -604,21 +624,33 @@ def scan_profile(
     e_field = profile["e_field"].values
     b = profile["b_field"].values
     te = profile["electron_temperature"].values
+    ion_flow = profile["ion_flow"].values if "ion_flow" in profile else None
 
     def length(f: np.ndarray) -> np.ndarray:
         df = np.gradient(f, x)
         with np.errstate(divide="ignore"):
             return np.where(df != 0.0, f / df, np.inf)
 
-    ln, lb, le = length(n), length(b), length(e_field)
+    ln, lb, le, lt = length(n), length(b), length(e_field), length(te)
     growth, freq = [], []
     every = np.full((x.size, max_roots), np.nan + 0j)
     for i in range(x.size):
         plasma = Plasma(
-            float(n[i]), float(e_field[i]), float(b[i]), float(te[i]), float(ln[i]),
-            float(lb[i]), float(le[i]), electron_collision_frequency, 0.0, curl_free_field,
-        )  # fmt: skip
-        roots = LocalDispersion(plasma, ions, quasineutral).roots(0.0, ky)
+            density=float(n[i]),
+            e_field=float(e_field[i]),
+            b_field=float(b[i]),
+            electron_temperature=float(te[i]),
+            density_length=float(ln[i]),
+            field_length=float(lb[i]),
+            e_field_length=float(le[i]),
+            electron_collision_frequency=electron_collision_frequency,
+            curl_free_field=curl_free_field,
+            temperature_length=float(lt[i]),
+        )
+        point_ions = ions
+        if ion_flow is not None:
+            point_ions = replace(ions, flow=(float(ion_flow[i]), ions.flow[1]))
+        roots = LocalDispersion(plasma, point_ions, quasineutral).roots(kx, ky)
         m = min(roots.omega.size, max_roots)
         every[i, :m] = roots.omega[:m]
         selected = _select_branch(roots, plasma, branch)
@@ -634,6 +666,7 @@ def scan_profile(
             "omega_im": (("x", "root"), np.imag(every), {"units": "rad/s"}),
             "density_length": ("x", ln, {"units": "m"}),
             "field_length": ("x", lb, {"units": "m"}),
+            "temperature_length": ("x", lt, {"units": "m"}),
         },
         coords={"x": ("x", x, {"units": "m"})},
         attrs={"branch": branch},
