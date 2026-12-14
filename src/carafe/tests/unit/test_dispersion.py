@@ -228,3 +228,77 @@ def test_the_drift_ordering_drops_the_electron_scale_roots() -> None:
         LocalDispersion(plasma, ColdIons()).scan(np.array([ky]), branch="ions")
     empty = LocalRoots(0.0, ky, np.array([], dtype=complex)).drift(plasma)
     assert empty.omega.size == 0 and np.isnan(empty.growth_rate)
+
+
+def test_temperature_gradient_enters_the_electron_flow_and_the_profile_scan() -> None:
+    base = _clean()
+    gradient = _clean(temperature_length=-6e-3)
+    assert gradient.electron_flow[1] != pytest.approx(base.electron_flow[1])
+    # the gradient term is symmetric in its sign: the drift changes with T_e'
+    assert _clean(temperature_length=6e-3).electron_flow[1] != pytest.approx(
+        gradient.electron_flow[1]
+    )
+    with_gradient = LocalDispersion(gradient, ColdIons(), True).roots(0.0, K)
+    without_gradient = LocalDispersion(base, ColdIons(), True).roots(0.0, K)
+    assert abs(with_gradient.growth_rate - without_gradient.growth_rate) > 1e-3 * abs(
+        without_gradient.growth_rate
+    )
+    x = np.linspace(2e-3, 10e-3, 9)
+    density = 1e16 * np.exp(-(((x - 2e-3) / 3e-3) ** 2))
+    te = 3.0 + 100.0 * (x - x[0])  # linear T_e gradient: L_T = T_e / T_e'
+    profile = xr.Dataset(
+        {
+            "density": ("x", density),
+            "e_field": ("x", np.full_like(x, -1e4)),
+            "b_field": ("x", np.full_like(x, 0.1)),
+            "electron_temperature": ("x", te),
+        },
+        coords={"x": x},
+    )
+    result = scan_profile(profile, K, quasineutral=True)
+    assert "temperature_length" in result
+    j = 4
+    lt = te[j] / 100.0
+    plasma = Plasma(
+        density=float(density[j]),
+        e_field=-1e4,
+        b_field=0.1,
+        electron_temperature=float(te[j]),
+        density_length=float(density[j] / np.gradient(density, x)[j]),
+        temperature_length=float(lt),
+    )
+    point = LocalDispersion(plasma, ColdIons(), True).roots(0.0, K)
+    assert float(result["growth_rate"][j]) == pytest.approx(point.growth_rate, rel=1e-9)
+
+
+def test_scan_profile_uses_the_ion_flow_profile_and_kx() -> None:
+    x = np.linspace(2e-3, 10e-3, 9)
+    density = 1e16 * np.exp(-(((x - 2e-3) / 3e-3) ** 2))
+    flow = np.full_like(x, -4e3)
+    profile = xr.Dataset(
+        {
+            "density": ("x", density),
+            "e_field": ("x", np.full_like(x, -1e4)),
+            "b_field": ("x", np.full_like(x, 0.1)),
+            "electron_temperature": ("x", np.full_like(x, 3.0)),
+            "ion_flow": ("x", flow),
+        },
+        coords={"x": x},
+    )
+    kx = 300.0
+    ions = KineticIons(temperature=0.026)
+    result = scan_profile(profile, K, ions=ions, quasineutral=True, kx=kx)
+    j = 4
+    dn = np.gradient(density, x)[j]
+    plasma = Plasma(
+        density=float(density[j]),
+        e_field=-1e4,
+        b_field=0.1,
+        electron_temperature=3.0,
+        density_length=float(density[j] / dn),
+    )
+    point = LocalDispersion(
+        plasma, KineticIons(temperature=0.026, flow=(-4e3, 0.0)), True
+    ).roots(kx, K)
+    assert float(result["growth_rate"][j]) == pytest.approx(point.growth_rate, rel=1e-9)
+    assert float(result["frequency"][j]) == pytest.approx(point.omega[0].real, rel=1e-9)
