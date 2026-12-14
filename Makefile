@@ -31,7 +31,7 @@ readme-check:  ## fail if README.md is out of date with README.qmd
 	git diff --exit-code README.md
 
 docs-install:  ## Python docs extra and the npm packages
-	$(PYTHON) -m pip install -e ".[docs]"
+	uv sync --extra docs
 	cd docs && npm ci
 
 docs-hero:  ## redraw the home page figure (docs/src/assets/hero.svg)
