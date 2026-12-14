@@ -31,7 +31,9 @@ def test_sweep_matches_numpy(limiter):
     q = _lines()
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
+        with xp.kernels.use_host_kernel_implementation(
+            implementation, package="carafe"
+        ):
             flux = np.full((6, 9, 7), np.nan)
             gas_sweep(q, limiter, GAMMA, flux)
             results.append(flux)
@@ -53,7 +55,9 @@ def test_central_slopes_match_numpy_on_smooth_lines():
         q[5, :, line] = 1.0 + 0.2 * np.cos(2 * np.pi * x)
     results = []
     for implementation in ("pyccel", "numpy"):
-        with xp.kernels.use_host_kernel_implementation(implementation, package="carafe"):
+        with xp.kernels.use_host_kernel_implementation(
+            implementation, package="carafe"
+        ):
             flux = np.full((6, 9, 3), np.nan)
             gas_sweep(q, LIMITER_CODES.index("none"), GAMMA, flux)
             results.append(flux)
