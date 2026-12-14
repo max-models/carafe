@@ -7,6 +7,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `MHD2D(..., backend="cupy")`: the per-patch work buffers, the seven kernels and the
+  stable-step reduction on the GPU, through cunumpy's dispatch. The fields stay NumPy
+  because patchwork exchanges their halos, refluxes and restricts them on the host, so each
+  patch is copied in and its fluxes out per stage. Orszag–Tang agrees with the host to
+  1e-14 after several steps; on the P16 it is 2.8 times faster per step on a 512x512 patch
+  (150 against 53 ms) and no faster on 128x128, where the kernels are a tenth of the step
+  and patchwork's flux register and halo exchange dominate. By default the backend is the
+  active cunumpy one, so existing runs are unchanged.
 - CUDA versions of carafe's seven kernels: `ct_contact`, `gas_sweep`, `mhd_conductive`,
   `mhd_primitive`, `mhd_rate`, `mhd_resistive` and `mhd_sweep`, one thread per cell, face
   or node and the same arithmetic as the Pyccel ones (the kernel tests compare them to

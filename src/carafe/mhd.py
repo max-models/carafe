@@ -93,6 +93,12 @@ interpolates :math:`A_z` bilinearly onto new patches, so the field stays
 divergence-free; a state can be set again on the new patches (`set_state`), e.g. to
 resolve an initial current sheet the base level cannot.
 
+**On the GPU.** ``MHD2D(..., backend="cupy")`` puts the per-patch work buffers and the
+kernels on the device (cunumpy's dispatch) while the hierarchy's fields stay NumPy, since
+patchwork exchanges their halos, refluxes and restricts them in NumPy: each patch is copied
+in and its fluxes out per stage. Two or three times faster per step on large patches
+(512x512), no faster on small ones, where the kernels are a tenth of the step.
+
 **Not yet.** Viscosity, the r–z metric and graded axes (slab and cylinder geometry only
 in the sense of a Cartesian plane; no toroidal geometry); MPI is parallel over patches (the fields of a patch are not split between
 ranks): place the patches with ``placement="morton"`` or ``"balanced"``.
@@ -103,6 +109,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+import cunumpy as xp
 import numpy as np
 import xarray as xr
 from methodcard import ConvergenceProblem, method
@@ -295,6 +302,13 @@ def _alfven_problem() -> ConvergenceProblem:
 
 
 # Helpers -------------------------------------------------------------------------#
+def _host(array):
+    """``array`` as a NumPy array, wherever it lives."""
+    if isinstance(array, np.ndarray):
+        return array
+    return np.asarray(xp.get_array_module(array).asnumpy(array))
+
+
 def _outflow_cells(array: np.ndarray, axis: int, lower: bool, upper: bool) -> None:
     """Zero-gradient halo cells at the domain's faces along ``axis``."""
     h = HALO
@@ -405,6 +419,11 @@ class MHD2D:
             "y": ...}``: ``"outflow"`` (the default) or ``"wall"``.
         prefix: The prefix of the names of the fields the model allocates on the
             hierarchy (``prefix + "density"``, ..., ``prefix + "az"``).
+        backend: The backend of the work buffers and the kernels, ``"numpy"`` or
+            ``"cupy"``; by default the active ``cunumpy`` backend. The fields
+            themselves stay on the host: patchwork exchanges their halos,
+            refluxes and restricts them in NumPy, so a GPU run keeps the
+            hierarchy in NumPy and moves the per-patch work to the device.
     """
 
     def __init__(
@@ -420,6 +439,7 @@ class MHD2D:
         gravity: tuple[float, float] = (0.0, 0.0),
         boundaries: dict[str, str] | None = None,
         prefix: str = "mhd_",
+        backend: str | None = None,
     ) -> None:
         """Allocate the fields on ``hierarchy``; set the state with `set_state`."""
         if hierarchy.ndim != 2:
@@ -462,15 +482,22 @@ class MHD2D:
         self.conduction = (float(conduction[0]), float(conduction[1]))
         self.gravity = (float(gravity[0]), float(gravity[1]))
         self.walls = tuple(kinds[name] == "wall" for name in "xy")
+        self.backend = xp.get_backend() if backend is None else backend
+        if self.backend not in ("numpy", "cupy"):
+            raise ValueError(f"backend is 'numpy' or 'cupy', got {backend!r}")
         self.names = {name: prefix + name for name in CONSERVED}
         self.potential = prefix + "az"
-        for name in CONSERVED:
+        # the hierarchy's fields are NumPy: patchwork exchanges halos, refluxes and
+        # restricts on the host, while the work buffers and the kernels run on the
+        # active backend (cunumpy's xp)
+        with xp.use_backend("numpy"):
+            for name in CONSERVED:
+                hierarchy.allocate_field(
+                    self.names[name], halo=HALO, split=None, conservative=True
+                )
             hierarchy.allocate_field(
-                self.names[name], halo=HALO, split=None, conservative=True
+                self.potential, halo=HALO, split=None, centering="node"
             )
-        hierarchy.allocate_field(
-            self.potential, halo=HALO, split=None, centering="node"
-        )
         from patchwork import FluxRegister
 
         self.periodic = tuple(hierarchy.periodic)
@@ -714,6 +741,8 @@ class MHD2D:
             if np.any(rho <= 0.0) or np.any(p <= 0.0):
                 raise ValueError("the density and the pressure must be positive")
             az = self._evaluate(vector_potential, xn, yn)
+            # the state is built on the host (a user's function takes NumPy
+            # coordinates) and lands on the backend of the fields here
             patch.field(self.potential).local[...] = az
             bx, by = self._cell_field(patch, az)
             bzv = self._evaluate(bz, x, y)
@@ -784,17 +813,18 @@ class MHD2D:
         if work is None:
             nx, ny = patch.shape
             cells = (nx + 2 * HALO, ny + 2 * HALO)
-            work = {
-                "prim": np.empty((8, *cells)),
-                "bxf": np.empty((cells[0] + 1, cells[1])),
-                "byf": np.empty((cells[0], cells[1] + 1)),
-                "ecc": np.empty(cells),
-                "fx": np.empty((7, cells[0] - 3, cells[1])),
-                "fy": np.empty((7, cells[0], cells[1] - 3)),
-                "ez": np.empty((nx + 1, ny + 1)),
-                "bad": np.zeros(1, dtype=np.int64),
-                "start": {},
-            }
+            with xp.use_backend(self.backend):
+                work = {
+                    "prim": xp.empty((8, *cells)),
+                    "bxf": xp.empty((cells[0] + 1, cells[1])),
+                    "byf": xp.empty((cells[0], cells[1] + 1)),
+                    "ecc": xp.empty(cells),
+                    "fx": xp.empty((7, cells[0] - 3, cells[1])),
+                    "fy": xp.empty((7, cells[0], cells[1] - 3)),
+                    "ez": xp.empty((nx + 1, ny + 1)),
+                    "bad": xp.zeros(1, dtype=xp.int64),
+                    "start": {},
+                }
             self._work[key] = work
         return work
 
@@ -810,19 +840,23 @@ class MHD2D:
         dx, dy = self.hierarchy.spacing(patch.level)
         work = self._buffers(patch)
         work["bad"][0] = 0
-        mhd_primitive(
-            *(patch.field(self.names[name]).local_with_halos for name in CONSERVED),
-            patch.field(self.potential).local_with_halos,
-            dx,
-            dy,
-            *self.mean_field,
-            self.gamma,
-            work["prim"],
-            work["bxf"],
-            work["byf"],
-            work["ecc"],
-            work["bad"],
-        )
+        with xp.use_backend(self.backend):
+            mhd_primitive(
+                *(
+                    xp.asarray(patch.field(self.names[name]).local_with_halos)
+                    for name in CONSERVED
+                ),
+                xp.asarray(patch.field(self.potential).local_with_halos),
+                dx,
+                dy,
+                *self.mean_field,
+                self.gamma,
+                work["prim"],
+                work["bxf"],
+                work["byf"],
+                work["ecc"],
+                work["bad"],
+            )
         return work["prim"], work["bxf"], work["byf"], int(work["bad"][0])
 
     # The right-hand side -------------------------------------------------------#
@@ -887,7 +921,8 @@ class MHD2D:
         if top:
             ez[:, -1] = 0.0
             fy[_WALL_ROWS, :, -1] = 0.0
-        return fx, fy, ez
+        # the flux register, the potential update and the diagnostics are host code
+        return _host(fx), _host(fy), _host(ez)
 
     def _advance(self, dt: float, scale: float) -> None:
         """One forward-Euler stage of every patch, recorded with ``scale``."""
@@ -941,22 +976,26 @@ class MHD2D:
         self._check_ready()
         hierarchy = self.hierarchy
         smallest = np.inf
-        # the largest rate and the smallest density of a patch; the identities
-        # of the atomic maxima and minima the CUDA version accumulates into
-        out = np.array([0.0, np.inf])
         for patch in hierarchy.local_patches:
             dx, dy = hierarchy.spacing(patch.level)
-            mhd_rate(
-                *(patch.field(self.names[name]).local_with_halos for name in CONSERVED),
-                patch.field(self.potential).local_with_halos,
-                HALO,
-                dx,
-                dy,
-                *self.mean_field,
-                self.gamma,
-                out,
-            )
-            smallest = min(smallest, 1.0 / out[0])
+            # the largest rate and the smallest density of the patch; the identities
+            # of the atomic maxima and minima the CUDA version accumulates into
+            with xp.use_backend(self.backend):
+                out = xp.array([0.0, xp.inf])
+                mhd_rate(
+                    *(
+                        xp.asarray(patch.field(self.names[name]).local_with_halos)
+                        for name in CONSERVED
+                    ),
+                    xp.asarray(patch.field(self.potential).local_with_halos),
+                    HALO,
+                    dx,
+                    dy,
+                    *self.mean_field,
+                    self.gamma,
+                    out,
+                )
+            smallest = min(smallest, 1.0 / float(out[0]))
             diffusivity = max(
                 self.resistivity,
                 (self.gamma - 1.0) * max(self.conduction) / float(out[1]),
