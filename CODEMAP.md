@@ -155,9 +155,11 @@ the Pyccel file is compiled on first call and cached (`CARAFE_KERNEL_CACHE`, def
 version (`<name>_cuda.cu`, one thread per cell, face or node) that runs when the arrays
 are CuPy arrays; `mhd_primitive` writes its bad-cell count to a one-element array and
 `mhd_rate` accumulates into `out` with atomics, so its caller sets `out` to `[0, inf]`.
-Only mhd.py, mhd3d.py and gasdynamics.py use kernels, and they still build NumPy arrays
-(`np.`, never `xp.`), so the device path is reached only by passing CuPy arrays to the
-kernels directly: the `xp` port of those three files is the next step.
+Only mhd.py, mhd3d.py and gasdynamics.py use kernels. `MHD2D` takes `backend="cupy"`: the
+hierarchy's fields stay NumPy (patchwork exchanges their halos, refluxes and restricts them
+with NumPy code), while its per-patch buffers, the seven kernels and the stable-step
+reduction run on the device, with the fields copied per patch and stage. `MHD3D` and
+`GasDynamics` still build NumPy arrays, so their device path is the next step.
 
 MPI. Only the patchwork-based models: parallel over patches (a patch is never split);
 reductions (stable step, totals) use `hierarchy.comm.allreduce` with `maybempi.MPI`,
