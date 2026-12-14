@@ -73,12 +73,11 @@ Global (0D) and 1D fluid models of low-temperature plasmas.
   given power and the RF power transfer efficiency. `DriverCoupling`
   closes the loop with a power-dependent plasma (a global model’s or
   `Fluid`’s) at a set absorbed or generator power. Shapes come from
-  simgeometry (`pip install "plasma-carafe[spatial]"`, which also
-  installs [patchwork](https://github.com/max-models/patchwork), on PyPI
-  as `patchwork-amr`). On a tensor grid stretched toward the far
-  boundary, or on refined patches (`PatchGrid`): a coarse base out to
-  the far boundary and fine patches only over the coil and the skin
-  layer.
+  simgeometry (`uv add "plasma-carafe[spatial]"`, which also installs
+  [patchwork](https://github.com/max-models/patchwork), on PyPI as
+  `patchwork-amr`). On a tensor grid stretched toward the far boundary,
+  or on refined patches (`PatchGrid`): a coarse base out to the far
+  boundary and fine patches only over the coil and the skin layer.
 - **The plasma fluid** (`Fluid`, `carafe.spatial`): a multi-species
   fluid on the field’s cells, in r–z or in a cut, or on 1D–3D patchwork
   hierarchies: ion continuity and momentum (inertia, drag on the gas),
@@ -152,17 +151,17 @@ With [uv](https://docs.astral.sh/uv/):
 make install    # uv sync --extra dev, plus the pre-commit hooks
 ```
 
-Or with pip, in a Python environment (3.10 or newer):
+Or with uv, in a Python environment (3.10 or newer):
 
 ``` bash
-pip install -e .
+uv sync
 ```
 
 The `test`, `docs` and `dev` extras install the test runner, the
 documentation tooling and the linters:
 
 ``` bash
-pip install -e ".[dev]"
+uv sync --extra dev
 ```
 
 ## Profiling
