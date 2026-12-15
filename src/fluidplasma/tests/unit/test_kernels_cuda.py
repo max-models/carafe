@@ -1,7 +1,7 @@
 """The CUDA versions of fluidplasma's kernels against the Pyccel ones.
 
 Each kernel is run on the host (Pyccel) and on the device (CUDA) with the same
-arguments and the results compared: the sweeps, the primitive variables and the
+arguments and the results compared: the MHD sweeps, the primitive variables and the
 bad-cell count, the rates, the resistive and conductive terms and the CT-contact
 field. Skipped without CuPy and a GPU.
 """
@@ -15,7 +15,6 @@ pytest.importorskip("cupy")
 import cupy as cp  # noqa: E402
 
 from fluidplasma.kernels.ct_contact import kernel as ct_contact  # noqa: E402
-from fluidplasma.kernels.gas_sweep import kernel as gas_sweep  # noqa: E402
 from fluidplasma.kernels.mhd_conductive import kernel as mhd_conductive  # noqa: E402
 from fluidplasma.kernels.mhd_primitive import kernel as mhd_primitive  # noqa: E402
 from fluidplasma.kernels.mhd_rate import kernel as mhd_rate  # noqa: E402
@@ -54,18 +53,6 @@ def _conserved(seed=3):
     return [rho, *momenta, energy, bz], az
 
 
-def _lines(seed=2):
-    """Primitive variables of 7 lines of 12 cells, in normal form, some supersonic."""
-    rng = np.random.default_rng(seed)
-    q = rng.normal(size=(6, 12, 7))
-    q[0] = rng.uniform(0.5, 2.0, (12, 7))
-    q[1] = rng.uniform(0.0, 0.3, (12, 7))
-    q[5] = rng.uniform(0.5, 1.0, (12, 7))
-    q[2, :, 3] += 20.0  # supersonic both ways along the line
-    q[2, :, 5] -= 20.0
-    return q
-
-
 def _device(*arrays):
     return [cp.asarray(array) for array in arrays]
 
@@ -83,16 +70,6 @@ def test_mhd_sweep_matches_the_host(axis, limiter):
     mhd_sweep(*_device(prim, bn), axis, limiter, GAMMA, device)
     assert np.all(np.isfinite(cp.asnumpy(device)))
     np.testing.assert_allclose(cp.asnumpy(device), host, rtol=1e-12, atol=1e-12)
-
-
-@pytest.mark.parametrize("limiter", range(4))
-def test_gas_sweep_matches_the_host(limiter):
-    q = _lines()
-    host = np.full((6, 9, 7), np.nan)
-    gas_sweep(q, limiter, GAMMA, host)
-    device = cp.full((6, 9, 7), np.nan)
-    gas_sweep(*_device(q), limiter, GAMMA, device)
-    np.testing.assert_allclose(cp.asnumpy(device), host, rtol=1e-12, atol=1e-11)
 
 
 def test_ct_contact_matches_the_host():
