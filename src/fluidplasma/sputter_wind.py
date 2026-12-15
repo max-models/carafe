@@ -11,13 +11,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 import numpy as np
-from gasdynamics import (
-    ARGON_MASS,
-    Boundary,
-    GasDynamics,
-    ThermalRelaxation,
-    binary_diffusion,
-)
+from gasdynamics import ARGON_MASS, Boundary, ThermalRelaxation, binary_diffusion
+from gasdynamics.model import GasDynamics
 from globalplasma.magnetron import Magnetron, WindEfficiency
 from methodcard import method
 from plasmacoll.constants import ATOMIC_MASS, BOLTZMANN, ELEMENTARY_CHARGE
