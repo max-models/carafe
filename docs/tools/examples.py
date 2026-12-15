@@ -62,7 +62,7 @@ def build_example(source: Path, order: int) -> tuple[str, str]:
         filename = f"plot-{index}.png"
         plt.figure(number).savefig(output / filename, dpi=150, bbox_inches="tight")
         plots.append(
-            f"![Plot {index} from {title}](/carafe/full-examples/{slug}/{filename})"
+            f"![Plot {index} from {title}](/fluidplasma/full-examples/{slug}/{filename})"
         )
     plt.close("all")
     page = [
@@ -98,7 +98,7 @@ def main() -> None:
     for order, source in enumerate(examples, start=1):
         title, summary = build_example(source, order)
         slug = re.sub(r"[^a-z0-9]+", "-", source.stem.lower()).strip("-")
-        listing.append(f"- [{title}](/carafe/full-examples/{slug}/): {summary}")
+        listing.append(f"- [{title}](/fluidplasma/full-examples/{slug}/): {summary}")
         print(f"[examples] {source} -> {CONTENT / slug}.mdx")
     CONTENT.mkdir(parents=True, exist_ok=True)
     (CONTENT / "index.md").write_text(

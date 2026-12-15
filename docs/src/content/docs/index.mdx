@@ -1,15 +1,15 @@
 ---
-title: carafe
-description: Global (0D) and 1D fluid models of low-temperature plasmas.
+title: fluidplasma
+description: Plasma fluid models on patchwork meshes.
 template: splash
 hero:
-  tagline: Global and 1D fluid models of low-temperature plasmas, with the reaction data of the kinetic codes.
+  tagline: Drift fluids, MHD and RF fields of low-temperature plasmas on patchwork meshes, coupled to the neutral gas.
   actions:
     - text: Get started
-      link: /carafe/getting-started/installation/
+      link: /fluidplasma/getting-started/installation/
       icon: right-arrow
     - text: View on GitHub
-      link: https://github.com/max-models/carafe
+      link: https://github.com/max-models/fluidplasma
       icon: external
       variant: minimal
 ---
@@ -19,26 +19,26 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 ## What it does
 
 <CardGrid>
-	<Card title="Global (0D) model" icon="open-book">
-		Balances of every species, the electron energy and the gas temperature, averaged over a chamber: reactions, Bohm losses through the walls and magnetic cusps, wall recombination, feed, pumping and beam sources. Steady states in seconds.
+	<Card title="1D and 2D plasma fluids" icon="seti:pipeline">
+		Drift-diffusion of every species with Scharfetter-Gummel fluxes, the electron energy and Poisson's equation, fully implicit; the 2D driver plasma heated by the inductive RF field.
 	</Card>
-	<Card title="1D fluid model" icon="seti:pipeline">
-		Drift-diffusion of every species with Scharfetter-Gummel fluxes, the electron energy and Poisson's equation, fully implicit; walls, prescribed densities or fluxes at either end, changeable between steps.
+	<Card title="Magnetron drift fluids" icon="rocket">
+		The axial-azimuthal plane and the 3D magnetron with Hall-tensor electrons, inertial ions, metal species and sputtering, in which spokes grow, and the linear dispersion solvers to compare with.
 	</Card>
-	<Card title="The data of the kinetic codes" icon="setting">
-		Rates come from plasmacoll's cross sections averaged over a Maxwellian, the data its Monte Carlo collisions use: a fluid and a kinetic model of the same plasma differ in their physics, not their data.
+	<Card title="MHD" icon="open-book">
+		Ideal and resistive MHD in 2.5D and 3D on patchwork hierarchies, with constrained transport, Braginskii conduction and refluxing at coarse-fine faces.
 	</Card>
-	<Card title="Checked against closed forms" icon="approve-check">
-		The textbook global model, ambipolar diffusion, attachment-detachment balance, wall recombination, and particle and energy conservation to round-off.
+	<Card title="Coupled to the gas" icon="setting">
+		The neutral gas of gasdynamics advances over windows with the averages of a plasma model, and the global models of globalplasma give the reactions and the closures.
 	</Card>
 </CardGrid>
 
 ## Start here
 
 <CardGrid>
-	<LinkCard title="Installation" href="/carafe/getting-started/installation/" description="Create an environment and install the package." />
-	<LinkCard title="Quickstart" href="/carafe/getting-started/quickstart/" description="A global model and a 1D discharge in a few lines." />
-	<LinkCard title="Tutorials" href="/carafe/tutorials/" description="Executed notebooks with their outputs." />
-	<LinkCard title="Full examples" href="/carafe/full-examples/" description="Complete scripts and their plots." />
-	<LinkCard title="API reference" href="/carafe/api/carafe/" description="Generated from the docstrings." />
+	<LinkCard title="Installation" href="/fluidplasma/getting-started/installation/" description="Create an environment and install the package." />
+	<LinkCard title="Quickstart" href="/fluidplasma/getting-started/quickstart/" description="A 1D discharge and a 2D driver plasma in a few lines." />
+	<LinkCard title="Tutorials" href="/fluidplasma/tutorials/" description="Executed notebooks with their outputs." />
+	<LinkCard title="Full examples" href="/fluidplasma/full-examples/" description="Complete scripts and their plots." />
+	<LinkCard title="API reference" href="/fluidplasma/api/fluidplasma/" description="Generated from the docstrings." />
 </CardGrid>

@@ -12,10 +12,11 @@ an xarray dataset (``state.to_dataset()``), plotted with plasma-plots.
 
 import numpy as np
 import plasma_plots
+from globalplasma import ELECTRON, Reaction, Species
 from plasmacoll import CrossSection
 from plasmacoll.constants import ELECTRON_MASS
 
-from carafe import ELECTRON, Fluid1D, FluidSpecies, Reaction, Species
+from fluidplasma import Fluid1D, FluidSpecies
 
 argon_ion = Species.atomic("Ar+", 39.948, 1)
 ionization = Reaction.from_cross_section(

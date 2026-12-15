@@ -1,44 +1,37 @@
 // @ts-check
 // The shared max-models docs setup (@max-models/maxpages): served at
-// https://max-models.github.io/carafe/, with math, the API reference and a link check.
+// https://max-models.github.io/fluidplasma/, with math, the API reference and a link check.
 import { defineDocs } from '@max-models/maxpages';
 
 export default defineDocs({
-	repo: 'carafe',
-	title: 'carafe',
-	description: 'Global (0D) and 1D fluid models of low-temperature plasmas.',
-	pythonPackage: 'carafe',
+	repo: 'fluidplasma',
+	title: 'fluidplasma',
+	description: 'Plasma fluid models on patchwork meshes: drift fluids, MHD, RF fields and the gas coupling.',
+	pythonPackage: 'fluidplasma',
 	// the method cards: a Numerics section with the overview (numerics/index.mdx) and one page per
 	// module, in the order of the model, and a Numerics section on each method's API page
 	methodcard: {
 		pages: true,
 		index: false,
 		labels: {
-			'carafe.reactions': 'Reactions',
-			'carafe.global_model': 'Global model',
-			'carafe.cr': 'OpenCR rates',
-			'carafe.neutralizer': 'Neutralizer',
-			'carafe.driver': 'RF driver (0D)',
-			'carafe.magnetron': 'Magnetron',
-			'carafe.spoke_sputtering': 'Spoke sputtering',
-			'carafe.irm': 'Ionization region model',
-			'carafe.fluid1d': 'Fluid 1D',
-			'carafe.spatial.grid': 'Cell grid',
-			'carafe.spatial.fluid': 'Plasma fluid',
-			'carafe.spatial.inductive': 'Inductive field 2D',
-			'carafe.spatial.edges': 'Edge grid',
-			'carafe.spatial.cutcell': 'Cut cells',
-			'carafe.spatial.inductive3d': 'Inductive field 3D',
-			'carafe.spatial.iterative': 'Iterative solver',
-			'carafe.spatial.coupling': 'Field and plasma',
-			'carafe.spatial.neutrals': 'Neutral gas 2D',
-			'carafe.driftfluid2d': 'Drift fluid 2D',
-			'carafe.driftfluid3d': 'Drift fluid 3D',
-			'carafe.dispersion': 'Local dispersion',
-			'carafe.dispersion.eigenmodes': 'Nonlocal eigenmodes',
-			'carafe.gasdynamics': 'Gas dynamics',
-			'carafe.gas_coupling': 'Gas and drift fluid',
-			'carafe.transport': 'Transport budget',
+			'fluidplasma.spoke_sputtering': 'Spoke sputtering',
+			'fluidplasma.fluid1d': 'Fluid 1D',
+			'fluidplasma.spatial.grid': 'Cell grid',
+			'fluidplasma.spatial.fluid': 'Plasma fluid',
+			'fluidplasma.spatial.inductive': 'Inductive field 2D',
+			'fluidplasma.spatial.edges': 'Edge grid',
+			'fluidplasma.spatial.cutcell': 'Cut cells',
+			'fluidplasma.spatial.inductive3d': 'Inductive field 3D',
+			'fluidplasma.spatial.iterative': 'Iterative solver',
+			'fluidplasma.spatial.coupling': 'Field and plasma',
+			'fluidplasma.spatial.neutrals': 'Neutral gas 2D',
+			'fluidplasma.driftfluid2d': 'Drift fluid 2D',
+			'fluidplasma.driftfluid3d': 'Drift fluid 3D',
+			'fluidplasma.dispersion': 'Local dispersion',
+			'fluidplasma.dispersion.eigenmodes': 'Nonlocal eigenmodes',
+			'fluidplasma.gas_coupling': 'Gas and drift fluid',
+			'fluidplasma.sputter_wind': 'Sputter wind',
+			'fluidplasma.transport': 'Transport budget',
 		},
 	},
 	nav: [
@@ -47,7 +40,7 @@ export default defineDocs({
 		{ label: 'Full examples', link: '/full-examples/' },
 		{ label: 'Numerics', link: '/numerics/' },
 		{ label: 'Development', link: '/development/docs/' },
-		{ label: 'API', link: '/api/carafe/' },
+		{ label: 'API', link: '/api/fluidplasma/' },
 	],
 	sidebar: [
 		{

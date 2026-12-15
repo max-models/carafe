@@ -24,30 +24,27 @@ jobs:
   docs:
     uses: max-models/maxpages/.github/workflows/docs.yml@v0
     with:
-      extras: docs cr
+      extras: docs
       pyodide: true
       pre-build: uv run python docs/tools/examples.py
       smoke-paths: |
         getting-started/installation/index.html
         getting-started/live-demo/index.html
         tutorials/index.html
-        tutorials/global-model/index.html
+        tutorials/gas-coupling/index.html
         tutorials/fluid-1d/index.html
         tutorials/rf-driver/index.html
         tutorials/spoke-model/index.html
         tutorials/mhd/index.html
         tutorials/mhd-test-problems/index.html
         full-examples/index.html
-        full-examples/argon-global-model/index.html
         full-examples/argon-discharge-1d/index.html
-        full-examples/neutralizer-scan/index.html
+        full-examples/sputter-wind-gas-dynamics/index.html
         numerics/index.html
-        numerics/global-model/index.html
         numerics/fluid1d/index.html
         numerics/spatial-inductive3d/index.html
-        api/carafe/index.html
-        api/carafe/global_model/index.html
-        api/carafe/fluid1d/index.html
-        api/carafe/neutralizer/index.html
-        tutorials/global-model/global_model.ipynb
-        full-examples/argon-global-model/plot-1.png
+        api/fluidplasma/index.html
+        api/fluidplasma/fluid1d/index.html
+        api/fluidplasma/gas_coupling/index.html
+        tutorials/gas-coupling/gas_coupling.ipynb
+        full-examples/spoke-drift-fluid-2d/plot-1.png
