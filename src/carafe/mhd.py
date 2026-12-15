@@ -122,9 +122,8 @@ from carafe.kernels.mhd_conductive import kernel as mhd_conductive
 from carafe.kernels.mhd_primitive import kernel as mhd_primitive
 from carafe.kernels.mhd_rate import kernel as mhd_rate
 from carafe.kernels.mhd_resistive import kernel as mhd_resistive
-from carafe.kernels.mhd_sweep import LIMITER_CODES
 from carafe.kernels.mhd_sweep import kernel as mhd_sweep
-from carafe.limiters import LIMITERS
+from carafe.limiters import LIMITER_CODES, LIMITERS
 
 if TYPE_CHECKING:
     from patchwork import AMRHierarchy, Patch

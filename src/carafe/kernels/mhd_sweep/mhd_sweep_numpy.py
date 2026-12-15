@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from carafe.kernels.mhd_sweep import LIMITER_CODES
-from carafe.limiters import LIMITERS
+from carafe.limiters import LIMITER_CODES, LIMITERS
 
 
 def mhd_sweep(

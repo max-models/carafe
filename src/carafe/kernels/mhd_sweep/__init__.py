@@ -15,6 +15,3 @@ def _faces(args: tuple) -> int:
 
 
 kernel = KERNEL_PACKAGE.from_folder(__name__, n_threads_from=_faces)
-
-#: The slope limiters by their code in the kernel's ``limiter`` argument.
-LIMITER_CODES = ("minmod", "vanleer", "mc", "none")

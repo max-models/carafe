@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-__all__ = ["LIMITERS"]
+__all__ = ["LIMITERS", "LIMITER_CODES"]
 
 
 def _minmod(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -44,3 +44,6 @@ LIMITERS: dict[str, Callable[[np.ndarray, np.ndarray], np.ndarray]] = {
     "mc": _mc,
     "none": _central,
 }
+
+#: The limiters by the integer code the compiled kernels take.
+LIMITER_CODES = ("minmod", "vanleer", "mc", "none")

@@ -64,9 +64,8 @@ from scope_profiler import profile
 from carafe._profiling import _PROFILE_TAGS
 from carafe.datasets import variable
 from carafe.kernels.ct_contact import kernel as ct_contact
-from carafe.kernels.mhd_sweep import LIMITER_CODES
 from carafe.kernels.mhd_sweep import kernel as mhd_sweep
-from carafe.limiters import LIMITERS
+from carafe.limiters import LIMITER_CODES, LIMITERS
 from carafe.mhd import HALO, _outflow_cells, _outflow_nodes
 
 if TYPE_CHECKING:

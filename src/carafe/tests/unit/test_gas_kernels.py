@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from carafe.kernels.gas_sweep import kernel as gas_sweep
-from carafe.kernels.mhd_sweep import LIMITER_CODES
+from carafe.limiters import LIMITER_CODES
 
 GAMMA = 5.0 / 3.0
 

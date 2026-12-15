@@ -127,8 +127,7 @@ from scope_profiler import profile, region
 from carafe._profiling import _PROFILE_TAGS
 from carafe.datasets import variable
 from carafe.kernels.gas_sweep import kernel as gas_sweep
-from carafe.kernels.mhd_sweep import LIMITER_CODES
-from carafe.limiters import LIMITERS
+from carafe.limiters import LIMITER_CODES, LIMITERS
 
 if TYPE_CHECKING:
     from patchwork import AMRHierarchy, CompositeCells, Patch
