@@ -209,7 +209,7 @@ from these cards.
 - examples/: standalone scripts; the first docstring line is the page title.
   `docs/tools/examples.py` runs each and builds a "Full examples" page with its figures.
 - tutorials/: notebooks converted by starlight-notebooks (`make docs-notebooks`).
-- docs/: Starlight site via `@max-models/starlight-theme` (`docs/astro.config.mjs`):
+- docs/: Starlight site via `@max-models/maxpages` (`docs/astro.config.mjs`):
   getting-started, numerics/index.mdx (overview; per-module pages generated from the method
   cards with labels in astro.config.mjs), development notes (field-3d.md), the API reference,
   and a Pyodide live demo (docs/src/components/carafe_demo.py, checked by
