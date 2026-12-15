@@ -71,7 +71,10 @@ from fluidplasma import Boundary, Fluid1D, FluidSpecies, PotentialBoundary
 argon_ion = Species.atomic("Ar+", 39.948, 1)
 te, length, density = 2.0, 0.05, 1.0e15
 model = Fluid1D(
-    species=[FluidSpecies(ELECTRON, mobility=1.0e4), FluidSpecies(argon_ion, mobility=1.0e3)],
+    species=[
+        FluidSpecies(ELECTRON, mobility=1.0e4),
+        FluidSpecies(argon_ion, mobility=1.0e3),
+    ],
     reactions=[],
     length=length,
     cells=200,
