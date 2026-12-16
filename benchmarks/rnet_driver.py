@@ -49,14 +49,14 @@ from pathlib import Path
 import numpy as np
 import simgeometry as sg
 
-from carafe.spatial import (
+from fluidplasma.spatial import (
     EdgeGrid,
     Feed3D,
     ImpedanceConductor3D,
     InductiveField3D,
     inductive3d,
 )
-from carafe.spatial.cutcell import CutCells
+from fluidplasma.spatial.cutcell import CutCells
 
 HERE = Path(__file__).resolve().parent
 PATH = HERE / "rnet_driver.json"

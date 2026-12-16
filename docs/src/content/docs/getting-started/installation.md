@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Create a Python environment and install carafe.
+description: Create a Python environment and install fluidplasma.
 ---
 
 Install the package and its requirements with uv:
@@ -9,8 +9,11 @@ Install the package and its requirements with uv:
 uv sync
 ```
 
-It needs [plasmacoll](https://github.com/max-models/plasmacoll) (cross sections and
-rate coefficients) and SciPy, which uv installs with it.
+It needs [globalplasma](https://github.com/max-models/globalplasma) (reactions, species and the
+global models), [gasdynamics](https://github.com/max-models/gasdynamics) (the neutral gas),
+[plasmacoll](https://github.com/max-models/plasmacoll) (cross sections and rate coefficients) and
+SciPy, which uv installs with it. The `spatial` extra adds patchwork and simgeometry, which the
+mesh-based models need.
 
 ## Optional extras
 

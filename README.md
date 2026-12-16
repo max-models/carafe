@@ -1,146 +1,91 @@
-# carafe
+# fluidplasma
 
 
 <!-- README.md is generated from README.qmd: edit the .qmd and run `make readme`. -->
 
-[![Tests](https://github.com/max-models/carafe/actions/workflows/test_pytest.yml/badge.svg)](https://github.com/max-models/carafe/actions/workflows/test_pytest.yml)
+[![Tests](https://github.com/max-models/fluidplasma/actions/workflows/test_pytest.yml/badge.svg)](https://github.com/max-models/fluidplasma/actions/workflows/test_pytest.yml)
 [![Static
-analysis](https://github.com/max-models/carafe/actions/workflows/static_analysis.yml/badge.svg)](https://github.com/max-models/carafe/actions/workflows/static_analysis.yml)
-[![Docs](https://github.com/max-models/carafe/actions/workflows/docs.yml/badge.svg)](https://max-models.github.io/carafe/)
-[![codecov](https://codecov.io/gh/max-models/carafe/branch/main/graph/badge.svg)](https://codecov.io/gh/max-models/carafe)
-[![PyPI](https://img.shields.io/pypi/v/plasma-carafe.png)](https://pypi.org/project/plasma-carafe/)
-[![Python](https://img.shields.io/pypi/pyversions/plasma-carafe.png)](https://pypi.org/project/plasma-carafe/)
+analysis](https://github.com/max-models/fluidplasma/actions/workflows/static_analysis.yml/badge.svg)](https://github.com/max-models/fluidplasma/actions/workflows/static_analysis.yml)
+[![Docs](https://github.com/max-models/fluidplasma/actions/workflows/docs.yml/badge.svg)](https://max-models.github.io/fluidplasma/)
+[![codecov](https://codecov.io/gh/max-models/fluidplasma/branch/main/graph/badge.svg)](https://codecov.io/gh/max-models/fluidplasma)
+[![PyPI](https://img.shields.io/pypi/v/fluidplasma.png)](https://pypi.org/project/fluidplasma/)
+[![Python](https://img.shields.io/pypi/pyversions/fluidplasma.png)](https://pypi.org/project/fluidplasma/)
 
-Global (0D) and 1D fluid models of low-temperature plasmas.
+Fluid models of low-temperature plasmas and magnetized plasmas: drift
+fluids in 1D to 3D, the spoke and Hall-thruster models, ideal MHD on
+adaptive patches, the RF driver’s field and a plasma fluid on it. The
+grid-free balance models are in
+[globalplasma](https://github.com/max-models/globalplasma), the neutral
+gas solver in [gasdynamics](https://github.com/max-models/gasdynamics).
 
-- **Global model** (`GlobalModel`): the density of every species, the
-  electron energy and optionally the gas temperature, balanced over the
-  volume of a chamber. Reactions, ions leaving through the walls at the
-  Bohm speed (with an edge-to-centre ratio) and through magnetic cusps
-  (hybrid leak width), neutral wall reactions, gas feed and pumping, and
-  volume sources such as a fast beam. Steady states in seconds, and
-  scans that continue from one steady state to the next.
 - **1D fluid model** (`Fluid1D`): drift-diffusion of every species with
   Scharfetter-Gummel fluxes, the electron energy equation and Poisson’s
-  equation, fully implicit. Ions may carry their momentum equation
-  instead (friction from their mobility), so they reach the Bohm speed
-  at the sheath edge; checked against the closed-form collisionless
-  presheath. Walls, prescribed densities or fluxes at either end,
-  changeable between steps, as the fluid side of a coupling to a
-  particle code.
-- **2D axial-azimuthal drift fluid of a magnetron** (`DriftFluid2D`):
+  equation, fully implicit. Ions may carry their momentum equation, so
+  they reach the Bohm speed at the sheath edge. Walls, prescribed
+  densities or fluxes at either end, changeable between steps, as the
+  fluid side of a coupling to a particle code.
+- **Drift fluids of a magnetron** (`DriftFluid2D`, `DriftFluid3D`):
   magnetised electrons with the Hall tensor, inertial ions, neutral
   depletion and refill, the electron energy and a semi-implicit Poisson
   solve; the gradient-drift instability and spoke diagnostics (mode
   number, phase velocity against E x B, cathode modulation, potential
-  hump).
-- **A global model of the magnetron ionization region** (`Magnetron`,
-  `carafe.magnetron`): Ar and the sputtered metal, Bohm losses through
-  the target with sputtering and self-sputtering, argon refill and
-  sputter wind, driven by the discharge current and voltage of a pulse
-  or of dc; it reports the argon rarefaction, the metal to argon ratio,
-  the metal share of the ion flux and the self-sputtering share against
-  the current. Yields and geometry are placeholders, not data.
-- **The neutral gas of a magnetron** (`GasDynamics`,
-  `carafe.gasdynamics`): argon and the sputtered metal as one
-  compressible gas in 1D, 2D or 3D on patchwork’s adaptive mesh (HLLC,
-  species diffusion, heat conduction), with the sputter wind, the return
-  of neutralized ions, ionization sinks, wall heat exchange and a refill
-  reservoir as inputs a plasma model can update; the rarefaction that
-  spokes depend on. The continuum limit, so Knudsen numbers near 1 need
-  a kinetic check.
-- **Neutralizers** (`carafe.neutralizer`): the gas neutralizer of ITER’s
-  injectors and the beam-driven plasma neutralizer studied for DEMO
-  (magnetic cusps confining the plasma the beam makes, `Cusp`): a fast
-  beam’s charge states on the gas and on the plasma it makes, coupled to
-  a global model of the channel fed by the beam’s stripped and secondary
-  electrons, iterated to a fixed point in seconds. The beam’s sources
-  are functions of its local flux, energy and charge states, with cross
-  sections that may depend on the energy and secondary electrons of the
-  mean energy of their distribution (e.g. Rudd’s, from plasmacoll); the
-  same sources drive a `Fluid1D` across the channel, whose average over
-  the width reproduces the global model (electron temperature within
-  0.1%, densities within 3%). The gas along the channel is a
-  `GasProfile`: Knudsen diffusion from the feed to the open ends, or the
-  profile of a kinetic run such as picnic’s `NeutralParticleTransport`;
-  every axial slice’s own plasma comes from `Neutralizer.local_plasma`.
+  hump), the radial direction and the arch in 3D, metal species with
+  self-sputtering.
+- **Spoke front** (`IonizationFront1D`): the azimuthal front of an
+  ionization zone, with kinetic ions.
+- **Hall thruster** (`hall`): the axial 1D model of an SPT-100-like
+  thruster and closures of the anomalous transport.
+- **Ideal MHD** (`MHD2D`, `MHD3D`): on patchwork hierarchies, with the
+  vector potential on the edges in 3D; the standard test problems and a
+  convergence order check.
 - **The inductive RF field of a driver** (`InductiveField2D`,
-  `carafe.spatial`): the magnetoquasistatic vector potential of coil
-  windings, perfect conductors (backplates, electromagnetic shields) and
-  a prescribed plasma in a 2D Cartesian cut or in r–z, with cold
-  electrons or with the collisional electron viscosity, time-harmonic or
-  (cold) time-dependent; the absorbed power, the coil current for a
-  given power and the RF power transfer efficiency. `DriverCoupling`
-  closes the loop with a power-dependent plasma (a global model’s or
-  `Fluid`’s) at a set absorbed or generator power. Shapes come from
-  simgeometry (`uv add "plasma-carafe[spatial]"`, which also installs
-  [patchwork](https://github.com/max-models/patchwork), on PyPI as
-  `patchwork-amr`). On a tensor grid stretched toward the far boundary,
-  or on refined patches (`PatchGrid`): a coarse base out to the far
-  boundary and fine patches only over the coil and the skin layer.
-- **The plasma fluid** (`Fluid`, `carafe.spatial`): a multi-species
-  fluid on the field’s cells, in r–z or in a cut, or on 1D–3D patchwork
-  hierarchies: ion continuity and momentum (inertia, drag on the gas),
-  drift-diffusion electrons with their energy, a quasi-neutral potential
-  with sheath walls (or Poisson’s equation, which on a slab is
-  `Fluid1D`), heated by the field’s `1/2 Re(J E*)` and pushed off the
-  coil by its RF Lorentz force; `fluid_plasma` iterates field and fluid
-  to a fixed point for `DriverCoupling`. On a tensor grid or on refined
-  patches: one implicit step of all levels, one flux per leaf face, so
-  particles and energy are conserved to round-off across levels (what
-  patchwork’s refluxing restores).
-- **The driver’s gas** (`NeutralFluid2D`, `carafe.spatial`): H and H2 as
-  two Navier–Stokes fluids (density, velocity and temperature each; the
-  model of Zielke et al., PSST 31, 035019, 2022) on the plasma’s cells,
-  with the plasma’s reactions (dissociation, ionization, Franck–Condon
-  heating), collisions with the ions (charge exchange) and kinetic
-  walls: atoms recombining with a probability, ions coming back as gas,
-  a gas inlet and a grid of some transparency. `couple_neutrals`
-  iterates it with `Fluid` to a common steady state, so the gas thins
-  and heats where the plasma is.
-- **A 0D RF driver** (`RFDriver`, `carafe.driver`): the global model of
-  the driver plasma coupled to a transformer model of the coil, giving
-  the coil current and the RF power transfer efficiency against the
-  absorbed power, the frequency and the geometry in seconds, for an
-  optimiser. No shields and no neighbouring drivers: those are the 2D
-  field’s part.
+  `fluidplasma.spatial`): the magnetoquasistatic vector potential of
+  coil windings, perfect conductors and a prescribed plasma in a 2D
+  Cartesian cut or in r-z, the absorbed power and the RF power transfer
+  efficiency; on a tensor grid stretched toward the far boundary or on
+  refined patches. `DriverCoupling` closes the loop with a
+  power-dependent plasma.
+- **The plasma fluid** (`Fluid`, `fluidplasma.spatial`): a multi-species
+  fluid on the field’s cells or on 1D-3D patchwork hierarchies, with
+  sheath walls, heated by the field and pushed by its Lorentz force, and
+  the driver’s gas (`NeutralFluid2D`, H and H2 as two Navier-Stokes
+  fluids).
+- **Coupling to the gas** (`GasWindow`, the sputter wind in
+  `fluidplasma.sputter_wind`): the neutral gas of gasdynamics advanced
+  with a plasma model on windows.
 - **The data of the kinetic codes**: rates come from
   [plasmacoll](https://github.com/max-models/plasmacoll)’s cross
-  sections averaged over a Maxwellian, the data its Monte Carlo
-  collisions use, so a fluid and a kinetic model of the same plasma
-  differ in their physics, not their data.
+  sections averaged over a Maxwellian, so a fluid and a kinetic model of
+  the same plasma differ in their physics, not their data.
 
-The name: picnic carries the particles, carafe the fluid; a carafe is a
-vessel of fluid, and balances over the volume of a vessel are where this
-code started.
-
-Documentation: <https://max-models.github.io/carafe/>
+Documentation: <https://max-models.github.io/fluidplasma/>
 
 ## Example
 
 ``` python
-from plasmacoll import CrossSection
-from plasmacoll.constants import ELECTRON_MASS
+import numpy as np
+from globalplasma import ELECTRON, Species
 
-from carafe import ELECTRON, Chamber, GlobalModel, Reaction, Species
+from fluidplasma import Boundary, Fluid1D, FluidSpecies, PotentialBoundary
 
-argon, argon_ion = Species.atomic("Ar", 39.948), Species.atomic("Ar+", 39.948, 1)
-ionization = Reaction.from_cross_section(
-    ("e", "Ar"),
-    ("e", "e", "Ar+"),
-    CrossSection.constant(2.0e-20, threshold=15.76),
-    ELECTRON_MASS,
-    electron_energy_loss=15.76,
+argon_ion = Species.atomic("Ar+", 39.948, 1)
+te, length, density = 2.0, 0.05, 1.0e15
+model = Fluid1D(
+    species=[
+        FluidSpecies(ELECTRON, mobility=1.0e4),
+        FluidSpecies(argon_ion, mobility=1.0e3),
+    ],
+    reactions=[],
+    length=length,
+    cells=200,
+    electron_temperature=te,
+    gas_temperature=0.025,
+    boundaries={
+        "left": {"e": Boundary.symmetry(), "Ar+": Boundary.symmetry()},
+        "right": {"e": Boundary.wall(thermal_share=0.5)},
+    },
+    potential={"left": PotentialBoundary.field(0.0)},
 )
-model = GlobalModel(
-    species=[ELECTRON, argon, argon_ion],
-    reactions=[ionization],
-    chamber=Chamber(volume=1.0e-3, wall_area=0.06, h_factor=0.5),
-    power=100.0,
-    fixed={"Ar": 1.0e20},
-)
-state = model.steady_state()
-print(state.electron_temperature, state.electron_density, state.power)
 ```
 
 ## Install
@@ -170,18 +115,18 @@ The solves, time steps and runs (`GlobalModel.steady_state` and
 `evolve`, `Fluid1D`’s Newton solves, the `step` and `run` of
 `GasDynamics` and `DriftFluid2D`, `Neutralizer.solve`, …) carry
 [scope-profiler](https://github.com/max-models/scope-profiler) regions
-named `carafe.<Class>.<method>`. They are off by default (a region that
-is off costs about 0.1 µs per call); an application that profiles itself
-turns them on with the opt-in tag `carafe`:
+named `fluidplasma.<Class>.<method>`. They are off by default (a region
+that is off costs about 0.1 µs per call); an application that profiles
+itself turns them on with the opt-in tag `fluidplasma`:
 
 ``` python
 import scope_profiler as sp
 
-sp.setup(enable_tags=["carafe"])  # or session(enable_tags=...)
+sp.setup(enable_tags=["fluidplasma"])  # or session(enable_tags=...)
 ```
 
-or, without changing the code, `SCOPE_PROFILER_ENABLE_TAGS=carafe` or
-`scope-profiler run --enable-tag carafe script.py`.
+or, without changing the code, `SCOPE_PROFILER_ENABLE_TAGS=fluidplasma`
+or `scope-profiler run --enable-tag fluidplasma script.py`.
 
 ## Development
 
@@ -211,7 +156,7 @@ Node 22 or newer.
 make docs-install     # npm packages and the Python docs extra
 make docs-notebooks   # execute tutorials/*.ipynb and convert them to pages
 make docs-examples    # run examples/*.py and publish their plots
-make docs-dev         # live preview at http://localhost:4321/carafe/
+make docs-dev         # live preview at http://localhost:4321/fluidplasma/
 make docs-build       # the static site in docs/dist
 ```
 
@@ -227,9 +172,10 @@ make readme
 ## Releases
 
 Before merging a release to `main`, update the version in
-`pyproject.toml`, `src/carafe/__init__.py` and `CITATION.cff` (including
-its release date), and add the release notes to `CHANGELOG.md`. The push
-to `main` creates a GitHub release with a `vX.Y.Z` tag and publishes the
-package to PyPI with trusted publishing (OIDC). The one-time PyPI and
-GitHub configuration is described in the [publishing
-tutorial](https://max-models.github.io/carafe/development/publishing/).
+`pyproject.toml`, `src/fluidplasma/__init__.py` and `CITATION.cff`
+(including its release date), and add the release notes to
+`CHANGELOG.md`. The push to `main` creates a GitHub release with a
+`vX.Y.Z` tag and publishes the package to PyPI with trusted publishing
+(OIDC). The one-time PyPI and GitHub configuration is described in the
+[publishing
+tutorial](https://max-models.github.io/fluidplasma/development/publishing/).

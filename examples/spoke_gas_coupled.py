@@ -17,11 +17,11 @@ from __future__ import annotations
 import numpy as np
 import plasma_plots
 import xarray as xr
+from gasdynamics import Boundary, GasDynamics
 
-from carafe import DriftFluid2D, GasDynamics
-from carafe.driftfluid2d import exponential_field
-from carafe.gas_coupling import GasCoupledDriftFluid
-from carafe.gasdynamics import Boundary
+from fluidplasma import DriftFluid2D
+from fluidplasma.driftfluid2d import exponential_field
+from fluidplasma.gas_coupling import GasCoupledDriftFluid
 
 BOLTZMANN = 1.380649e-23
 GAP, PERIOD, PRESSURE, B_MAX = 0.02, 0.08, 0.6, 0.12

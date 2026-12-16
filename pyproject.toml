@@ -3,11 +3,11 @@ build-backend = "setuptools.build_meta"
 requires = [ "setuptools", "wheel" ]
 
 [project]
-name = "plasma-carafe"
+name = "fluidplasma"
 version = "0.1.0"
-description = "Global (0D), 1D and 2D fluid and RF-field models of low-temperature plasmas."
+description = "Plasma fluid models on patchwork meshes: drift fluids, MHD, RF fields and the coupling to the neutral gas."
 readme = "README.md"
-keywords = [ "plasma", "global model", "fluid model", "low-temperature plasma", "neutral beam" ]
+keywords = [ "plasma", "fluid model", "drift fluid", "MHD", "low-temperature plasma", "magnetron" ]
 authors = [ { name = "Max" } ]
 requires-python = ">=3.10"
 classifiers = [
@@ -22,21 +22,22 @@ classifiers = [
 dependencies = [
   # the kernel dispatch and the Pyccel build cache (cunumpy.kernels)
   "cunumpy>=0.7.0",
+  "gasdynamics>=0.1.0",
+  "globalplasma>=0.1.0",
   "methodcard",
   "numpy",
-  "plasmacoll>=0.6.0",
+  "plasmacoll[xarray]>=0.6.0",
   "scope-profiler>=0.8.0",
   "scipy",
   "xarray",
 ]
-optional-dependencies.cr = [ "opencr" ]
 optional-dependencies.dev = [
   "jupyterlab",
   "pre-commit",
   "pyproject-fmt",
   "pyright",
   "ruff",
-  "plasma-carafe[docs,test]",
+  "fluidplasma[docs,test]",
 ]
 optional-dependencies.docs = [
   "astropy",
@@ -55,20 +56,19 @@ optional-dependencies.spatial = [ "patchwork-amr>=0.2.0", "simgeometry>=0.2.1" ]
 optional-dependencies.test = [
   "astropy",
   "methodcard[symbolic]",
-  "opencr",
   "patchwork-amr>=0.2.0",
   "pyccel>2.0",
   "pytest",
   "pytest-cov",
   "simgeometry>=0.2.1",
 ]
-urls.Source = "https://github.com/max-models/carafe"
+urls.Source = "https://github.com/max-models/fluidplasma"
 
 [project.entry-points."cunumpy.kernels"]
-carafe = "carafe.kernels"
+fluidplasma = "fluidplasma.kernels"
 
 [project.entry-points."scope_profiler.opt_in_tags"]
-carafe = "carafe"
+fluidplasma = "fluidplasma"
 
 [tool.setuptools]
 package-data."*" = [ "py.typed" ]
@@ -88,7 +88,7 @@ lint.pydocstyle.convention = "google"
 
 [tool.pyright]
 include = [ "src" ]
-exclude = [ "**/tests", "src/carafe/kernels/*/*_pyccel.py" ]
+exclude = [ "**/tests", "src/fluidplasma/kernels/*/*_pyccel.py" ]
 pythonVersion = "3.10"
 typeCheckingMode = "standard"
 
@@ -100,15 +100,16 @@ ini_options.markers = [ "convergence: an order-of-accuracy test of a method card
 
 [tool.coverage]
 run.omit = [ "*/tests/*", "*/kernels/*/*_pyccel.py" ]
-run.source = [ "carafe" ]
+run.source = [ "fluidplasma" ]
 report.show_missing = true
 
 # PRs to devel test against the devel branches of the max-models packages (pinned in
 # uv.lock); PRs to main and the release use PyPI only (CI sets UV_NO_SOURCES).
 [tool.uv.sources]
 cunumpy = { git = "https://github.com/max-models/cunumpy", branch = "devel" }
+gasdynamics = { git = "https://github.com/max-models/gasdynamics", branch = "devel" }
+globalplasma = { git = "https://github.com/max-models/globalplasma", branch = "devel" }
 methodcard = { git = "https://github.com/max-models/methodcard", branch = "devel" }
-opencr = { git = "https://github.com/max-models/opencr", branch = "devel" }
 patchwork-amr = { git = "https://github.com/max-models/patchwork", branch = "devel" }
 plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "devel" }
 plasmacoll = { git = "https://github.com/max-models/plasmacoll", branch = "devel" }

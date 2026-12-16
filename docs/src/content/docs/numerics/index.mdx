@@ -1,93 +1,63 @@
 ---
 title: Overview
-description: The equations of carafe, from the global model to the 2D fluids and the RF field, and what the models leave out.
+description: The equations of fluidplasma, from the 1D fluid to the drift fluids, MHD and the RF field, and what the models leave out.
 sidebar:
   label: Overview
 ---
 
 import MethodCard from '@max-models/maxpages/components/MethodCard.astro';
 
-carafe models the low-temperature plasmas of negative-ion sources, neutralizers and
-magnetrons at three levels of detail: volume-averaged (0D) balances of every species and the
-electron energy, 1D and 2D fluids of the same species on a grid, and the inductive RF field
-that heats them. The same reactions drive all of them, so a model can be checked against the
-level below it.
+fluidplasma models low-temperature plasmas and MHD on grids: 1D and 2D fluids of the species of a
+[globalplasma](https://max-models.github.io/globalplasma/numerics/) reaction set, the inductive RF
+field that heats them, the drift fluids of a magnetron, and ideal and resistive MHD on patchwork
+hierarchies. The neutral gas is [gasdynamics](https://max-models.github.io/gasdynamics/)'. The same
+reactions drive the models, so a model can be checked against the global one.
 
 Each equation on these pages is declared on the code that implements it, as a method card, and
-checked by the tests: 26 closed forms against SymPy rules and seven discretisations against
-their order of convergence. The pages of the section list the cards module by module; this one
-shows how they fit together.
-
-## The global models
-
-1. **[Reactions](/carafe/numerics/reactions/)** run at $R = K(T)\prod_r n_r$, with rate
-   coefficients from plasmacoll's cross sections (Maxwellian averages), fits, or the
-   collisional-radiative tables of [OpenCR](/carafe/numerics/cr/).
-2. **[Global model](/carafe/numerics/global-model/):** the particle balance of every
-   species, quasi-neutrality, Bohm losses through the walls (with an edge-to-centre ratio and
-   cusp leak widths), the electron energy with the sheath of floating walls, and optionally the
-   gas temperature. The steady state is a pseudo-time integration in the logarithms of the
-   unknowns, polished by a root finder:
-
-<MethodCard name="carafe.global_model.GlobalModel" headingLevel={3} />
-
-3. Three devices are global models with their own closures: the
-   **[neutralizer](/carafe/numerics/neutralizer/)** (a fast beam's charge states on the
-   gas and its plasma, iterated to a fixed point), the
-   **[RF driver](/carafe/numerics/driver/)** (the transformer model of the coil, with
-   Nagaoka's coefficient and the exact solenoid as reference) and the
-   **[magnetron](/carafe/numerics/magnetron/)** (the ionization region with sputtering,
-   the sputter wind and secondary-electron heating). The
-   **[ionization region model](/carafe/numerics/irm/)** (IRM) of a HiPIMS pulse is the
-   fuller version of the magnetron: thermal and hot electrons, cold, warm and hot argon with
-   metastables and Ar2+, the metal with M+ and M2+, ohmic heating by the share $f$ of the
-   discharge voltage over the region and back-attraction $\beta_t$ of the ions to the target,
-   driven by the measured $I_D(t)$ and $V_D(t)$; $(\beta_t, f)$ are fitted to the discharge
-   current:
-
-<MethodCard name="carafe.irm.IonizationRegion" headingLevel={3} />
+checked by the tests. The pages of the section list the cards module by module; this one shows how
+they fit together.
 
 ## The fluid models
 
-4. **[Fluid 1D](/carafe/numerics/fluid1d/):** drift-diffusion of every species with
+4. **[Fluid 1D](/fluidplasma/numerics/fluid1d/):** drift-diffusion of every species with
    Scharfetter-Gummel fluxes, the electron energy equation and Poisson's equation, ions
    optionally with inertia; backward Euler and Newton's method:
 
-<MethodCard name="carafe.fluid1d.Fluid1D" headingLevel={3} />
+<MethodCard name="fluidplasma.fluid1d.Fluid1D" headingLevel={3} />
 
-5. **[Plasma fluid](/carafe/numerics/spatial-fluid/)** on the cells of a
-   **[cell grid](/carafe/numerics/spatial-grid/)** (a cut or r–z, tensor or refined
+5. **[Plasma fluid](/fluidplasma/numerics/spatial-fluid/)** on the cells of a
+   **[cell grid](/fluidplasma/numerics/spatial-grid/)** (a cut or r–z, tensor or refined
    patches) or of 1D–3D patches: inertial ions with Rusanov fluxes, quasi-neutral with sheath walls or with
    Poisson's equation, heated and pushed by the RF field.
-6. **[Inductive field 2D](/carafe/numerics/spatial-inductive/):** the magnetoquasistatic
+6. **[Inductive field 2D](/fluidplasma/numerics/spatial-inductive/):** the magnetoquasistatic
    field of the coil and a cold or viscous electron plasma, time-harmonic or stepped in time;
-   **[in 3D](/carafe/numerics/spatial-inductive3d/)** on a Yee
-   **[edge grid](/carafe/numerics/spatial-edges/)** with surface-impedance conductors on
-   **[cut cells](/carafe/numerics/spatial-cutcell/)**, solved directly or by
-   **[COCG](/carafe/numerics/spatial-iterative/)**.
-7. **[Field and plasma](/carafe/numerics/spatial-coupling/)** are iterated to the
-   absorbed or the generator power; the **[neutral gas](/carafe/numerics/spatial-neutrals/)**
+   **[in 3D](/fluidplasma/numerics/spatial-inductive3d/)** on a Yee
+   **[edge grid](/fluidplasma/numerics/spatial-edges/)** with surface-impedance conductors on
+   **[cut cells](/fluidplasma/numerics/spatial-cutcell/)**, solved directly or by
+   **[COCG](/fluidplasma/numerics/spatial-iterative/)**.
+7. **[Field and plasma](/fluidplasma/numerics/spatial-coupling/)** are iterated to the
+   absorbed or the generator power; the **[neutral gas](/fluidplasma/numerics/spatial-neutrals/)**
    (H and H2 as Navier-Stokes fluids with kinetic walls) is iterated with the plasma.
 
 ## The magnetron plane
 
-8. **[Drift fluid 2D](/carafe/numerics/driftfluid2d/):** the axial-azimuthal plane with
+8. **[Drift fluid 2D](/fluidplasma/numerics/driftfluid2d/):** the axial-azimuthal plane with
    Hall-tensor electrons, inertial ions, the gas and full Poisson, stepped by SSP-RK3 with an
    implicit permittivity, optionally with the sputtered metal (atoms and singly charged
    ions, self-sputtering and a secondary yield per ion species); its linear modes and the
-   **[local dispersion relations](/carafe/numerics/dispersion/)** (cold or kinetic ions)
-   and the **[nonlocal eigenmodes](/carafe/numerics/dispersion-eigenmodes/)** across a 1D
+   **[local dispersion relations](/fluidplasma/numerics/dispersion/)** (cold or kinetic ions)
+   and the **[nonlocal eigenmodes](/fluidplasma/numerics/dispersion-eigenmodes/)** across a 1D
    profile (drift-fluid, inertial or gyro-averaged electrons) describe the gradient-drift
    instability behind the spokes.
-   **[In 3D](/carafe/numerics/driftfluid3d/)** the radial direction and the field's arch
+   **[In 3D](/fluidplasma/numerics/driftfluid3d/)** the radial direction and the field's arch
    are added: the full mobility tensor of any field direction in the fluxes and the implicit
    permittivity, reducing to the 2D model for a field along the uniform third axis.
-9. **[Gas dynamics](/carafe/numerics/gasdynamics/):** argon and the sputtered metal as
+9. **[Gas dynamics](/fluidplasma/numerics/gasdynamics/):** argon and the sputtered metal as
    one compressible gas in 1D–3D on patchwork's adaptive mesh (MUSCL, HLLC, SSP-RK3,
    refluxing; implicit diffusion on the leaf cells), driven by the sputter wind; the
-   **[gas and drift fluid](/carafe/numerics/gas_coupling/)** are split on windows, the
+   **[gas and drift fluid](/fluidplasma/numerics/gas_coupling/)** are split on windows, the
    plasma's ionization and returned ions driving the gas and the gas setting the plasma's $N$.
-10. The **[transport budget](/carafe/numerics/transport/)** is a diagnostic of PIC
+10. The **[transport budget](/fluidplasma/numerics/transport/)** is a diagnostic of PIC
     moments: the $y$-averaged momentum identity of the cross-field flux.
 
 ## Units and conventions

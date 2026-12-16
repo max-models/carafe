@@ -5,6 +5,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed from carafe to fluidplasma (`import fluidplasma`; environment variables `FLUIDPLASMA_*`).
+- Split into three packages: the global models (`GlobalModel`, `Magnetron`, `IonizationRegion`,
+  `RFDriver`, `Neutralizer`, reactions, species, the OpenCR sets) moved to globalplasma, the
+  neutral gas solver (`GasDynamics`, the limiters, the `gas_sweep` kernels) to gasdynamics; both
+  are dependencies, and the names are no longer importable from fluidplasma.
+- The sputter wind functions moved from `magnetron` to `fluidplasma.sputter_wind`.
+- The `datasets` helpers (`variable`, `stack`) moved to `plasmacoll.datasets`.
+
 ### Added
 
 - `MHD2D(..., backend="cupy")`: the per-patch work buffers, the seven kernels and the

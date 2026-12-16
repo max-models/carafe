@@ -12,7 +12,7 @@ tears into one island. Plasmoid chains need ``S`` above about 10^4 and a thin sh
 ``t = 60`` (hours; run it yourself, under ``mpirun`` with ``--placement morton``). To profile
 a run::
 
-    scope-profiler run --enable-tag carafe --enable-tag patchwork -o prof.h5 \
+    scope-profiler run --enable-tag fluidplasma --enable-tag patchwork -o prof.h5 \
         examples/plasmoid_reconnection.py --no-uniform
 """
 
@@ -27,7 +27,7 @@ import numpy as np
 from maybempi import MPI
 from patchwork import AMRHierarchy, CompositeCells, plot_patches
 
-from carafe.mhd import MHD2D, harris_sheets, sheet_diagnostics
+from fluidplasma.mhd import MHD2D, harris_sheets, sheet_diagnostics
 
 QUICK = {
     "base": (64, 32),

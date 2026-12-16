@@ -2,12 +2,12 @@
 
 The BUG driver's gas: H and H2 as Navier–Stokes fluids, depleted and heated by the plasma.
 
-Step R3.5 of the RF-driver plan: :class:`carafe.spatial.NeutralFluid2D`, the neutral
+Step R3.5 of the RF-driver plan: :class:`fluidplasma.spatial.NeutralFluid2D`, the neutral
 model of Zielke et al. (PSST 31, 035019, 2022, section 2.3), coupled to the driver plasma
-of :class:`carafe.spatial.Fluid` by :func:`carafe.spatial.couple_neutrals`.
+of :class:`fluidplasma.spatial.Fluid` by :func:`fluidplasma.spatial.couple_neutrals`.
 The driver is the r–z cylinder of :mod:`examples.rf_driver_fluid2d` (radius 12 cm, 17 cm
 long), uniformly heated (no field here: the field coupling is
-:func:`carafe.spatial.fluid_plasma`); H2 comes in through the backplate near the
+:func:`fluidplasma.spatial.fluid_plasma`); H2 comes in through the backplate near the
 axis at the rate that fills the driver to 0.3 Pa at 300 K without plasma, and both
 species leave through the open end (the expansion region, here a grid of transparency
 0.3); the atoms recombine on the walls with a probability of 0.1, the ions come back as
@@ -18,7 +18,7 @@ is, the atoms (Franck–Condon fragments, charge exchange with the drifting ions
 hotter than the molecules, and the plasma's density follows.
 
 Every rate is a placeholder: the plasma's reactions are those of
-:func:`carafe.driver.illustrative_hydrogen_driver` (constant cross sections), the
+:func:`globalplasma.driver.illustrative_hydrogen_driver` (constant cross sections), the
 neutral collisions hard spheres (H2–H2 of the size that gives H2's viscosity at 300 K),
 the wall probability, transparency and Franck–Condon energies round numbers; the grid
 is coarse (2 cm). The numbers show the model working, not the BUG driver.
@@ -29,12 +29,12 @@ import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
+from globalplasma import ELECTRON, WallReaction
+from globalplasma.driver import illustrative_hydrogen_driver
 from plasmacoll.constants import BOLTZMANN, ELEMENTARY_CHARGE
 
-from carafe import ELECTRON, WallReaction
-from carafe.driver import illustrative_hydrogen_driver
-from carafe.fluid1d import FluidSpecies
-from carafe.spatial import (
+from fluidplasma.fluid1d import FluidSpecies
+from fluidplasma.spatial import (
     CellGrid,
     Collision,
     Fluid,
@@ -45,7 +45,7 @@ from carafe.spatial import (
     couple_neutrals,
     hard_sphere,
 )
-from carafe.spatial.neutrals import ROOM_TEMPERATURE
+from fluidplasma.spatial.neutrals import ROOM_TEMPERATURE
 
 E = ELEMENTARY_CHARGE
 KELVIN = BOLTZMANN / E
