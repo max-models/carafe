@@ -25,6 +25,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   1/16 it reaches a steady state with a hump in front of the anode, ions leaving at about
   18 km/s and T_e peaking near 60 eV; with the thruster's two-zone 1/160 the region between the
   anode and the source starves and half of the voltage falls across the first cell.
+- `Fluid1D(cross_field=CrossFieldTransport(...))`: magnetized electrons with the cross-field
+  mobility ``mu_perp = (e / m nu) / (1 + (omega_ce / nu)^2)``, ``nu = nu_m(T_e) + nu_ano``, on the
+  faces, ``D_perp = mu_perp T_e``, and an anomalous closure (`HallParameter`, ``nu = omega_ce /
+  beta(x)``, or any callable of a `TransportContext`). With a species with momentum the
+  finite-difference Jacobian now takes 5 colours (its reach is two cells), which Boeuf's case
+  needs to converge; momentum models take about 5/3 more residuals per Jacobian.
+- `Magnetron1D`: Boeuf's 1D DC magnetron (argon, 0.6 Pa, 260 V over 2 cm, ``B = 120 mT exp(-x /
+  0.3 d)``, a net emission of 0.03 A/m^2) on `Fluid1D` with momentum ions and the cross-field
+  electrons; `steady_state` returns a dataset and takes a warm start. With classical transport
+  and the PLACEHOLDER argon rates of globalplasma: 4.1 A/m^2 at the anode (Boeuf's PIC 5.1), a
+  peak density of 1.5e15 m^-3 at 10.4 mm (2.45e15 at 10-11 mm), E and T_e at 1.8 cm within 15 %.
 - `fluidplasma.quasilinear`: the anomalous electron collision frequency of the ECDI/MTSI
   spectrum. `QuasilinearTransport` solves `CyclotronDispersion` on a ``(k_z, k_y)`` grid,
   saturates each unstable mode by `IonTrapping`, `MixingLength` or `FixedLevel` (one free
