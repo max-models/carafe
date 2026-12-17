@@ -21,7 +21,9 @@ they fit together.
 
 4. **[Fluid 1D](/fluidplasma/numerics/fluid1d/):** drift-diffusion of every species with
    Scharfetter-Gummel fluxes, the electron energy equation and Poisson's equation, ions
-   optionally with inertia; backward Euler and Newton's method:
+   optionally with inertia, electrons optionally magnetized (the cross-field mobility with
+   an anomalous collision frequency closure); backward Euler and Newton's method. The
+   **[1D DC magnetron](/fluidplasma/numerics/magnetron1d/)** of Boeuf is set up on it:
 
 <MethodCard name="fluidplasma.fluid1d.Fluid1D" headingLevel={3} />
 
@@ -74,7 +76,8 @@ along $\mathbf E\times\mathbf B$; gradient lengths $L = f/f'$ are signed.
   quasi-neutrality only in `Fluid`.
 - `GlobalModel`: a uniform plasma with Maxwellian electrons; the edge-to-centre ratio is an
   input; per-ion and per-charge wall energies mix for $Z > 1$.
-- `Fluid1D`: constant transport coefficients, no gas or ion energy equation. `Fluid`: ions at
+- `Fluid1D`: constant transport coefficients but those of magnetized electrons, no
+  magnetized ions, no gas or ion energy equation. `Fluid`: ions at
   $T_g$, a fixed gas unless coupled, no volume sources with an electron energy.
 - The inductive field: no displacement current, no in-plane drift force in the momentum
   balance, no viscous time stepper; the 0D driver has no stochastic heating, shields or

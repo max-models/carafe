@@ -74,6 +74,8 @@ from fluidplasma.dispersion.eigenmodes import (
 __all__ = [
     "BOEUF_FIGURE_2",
     "ColdIons",
+    "CyclotronDispersion",
+    "DriftPlasma",
     "Eigenmodes",
     "Equilibrium",
     "KineticIons",
@@ -83,6 +85,7 @@ __all__ = [
     "Plasma",
     "plasma_dispersion_function",
     "scan_profile",
+    "XENON_MASS",
 ]
 
 E = ELEMENTARY_CHARGE
@@ -105,11 +108,17 @@ def _dispersion_function_rules() -> dict:
     }
 
 
+def _asymptotic_tail(zeta: np.ndarray) -> np.ndarray:
+    """``sum_{j=1}^{4} (2j - 1)!! / (2 zeta^2)^j``: ``-(1 + zeta Z(zeta))`` for large ``zeta``."""
+    x = 0.5 / zeta**2
+    return x * (1.0 + x * (3.0 + x * (15.0 + x * 105.0)))
+
+
 @method(
     equations={
         "dispersion_function": r"Z(\zeta) = i\sqrt\pi\, w(\zeta) = i\sqrt\pi\, e^{-\zeta^2}\,\mathrm{erfc}(-i\zeta)",
         "real_axis": r"\mathrm{Re}\,Z(x) = -\sqrt\pi\, e^{-x^2}\,\mathrm{erfi}(x) \quad (x \text{ real})",
-        "asymptotic": r"Z(\zeta) \approx -\frac{1}{\zeta}\left(1 + \frac{1}{2\zeta^2} + \frac{3}{4\zeta^4}\right) \quad (|\zeta| > 30)",
+        "asymptotic": r"Z(\zeta) \approx -\frac{1}{\zeta}\sum_{j=0}^{4} \frac{(2j-1)!!}{(2\zeta^2)^j} \quad (|\zeta| > 30)",
     },
     assumptions=(
         r"`scipy.special.wofz`, the analytic continuation to $\mathrm{Im}\,\zeta < 0$; the asymptotic series drops the $e^{-\zeta^2}$ term of the lower half-plane",
@@ -121,14 +130,15 @@ def plasma_dispersion_function(zeta: complex | np.ndarray) -> complex | np.ndarr
 
     ``w`` is the Faddeeva function (`scipy.special.wofz`), which is the analytic
     continuation of ``Z`` to ``Im zeta < 0``, so damped roots are found as well as growing
-    ones. Beyond ``|zeta| = 30`` the asymptotic series ``-1/zeta (1 + 1/(2 zeta^2) + 3/(4
-    zeta^4))`` is used without the ``exp(-zeta^2)`` term of the lower half-plane, which
-    overflows there and only matters for modes damped far faster than any of interest.
+    ones. Beyond ``|zeta| = 30`` the asymptotic series ``-1/zeta sum_{j=0}^{4} (2j - 1)!! /
+    (2 zeta^2)^j`` (relative error below 1e-13) is used without the ``exp(-zeta^2)`` term of
+    the lower half-plane, which overflows there and only matters for modes damped far
+    faster than any of interest.
     """
     zeta = np.asarray(zeta, dtype=complex)
     large = np.abs(zeta) > 30.0
     small, big = np.where(large, 1.0, zeta), np.where(large, zeta, 1.0)
-    series = -1.0 / big * (1.0 + 0.5 / big**2 + 0.75 / big**4)
+    series = -1.0 / big * (1.0 + _asymptotic_tail(big))
     result = np.where(large, series, 1j * np.sqrt(np.pi) * wofz(small))
     return result if result.ndim else complex(result)
 
@@ -671,3 +681,11 @@ def scan_profile(
         coords={"x": ("x", x, {"units": "m"})},
         attrs={"branch": branch},
     )
+
+
+# the ECDI/MTSI relation uses `plasma_dispersion_function`, defined above
+from fluidplasma.dispersion.cyclotron import (  # noqa: E402
+    XENON_MASS,
+    CyclotronDispersion,
+    DriftPlasma,
+)

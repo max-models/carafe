@@ -2,7 +2,9 @@
 
 `Fluid1D` resolves a low-temperature plasma along one dimension: drift-diffusion of every
 species, the electron energy and Poisson's equation, implicit, with boundaries that can be
-changed between steps. The reactions, species and global models it uses are
+changed between steps, and electrons magnetized across a field ``B(x)`` with an anomalous
+collision frequency closure (`CrossFieldTransport`, `HallParameter`). `Magnetron1D` is
+Boeuf's 1D DC magnetron on it (`fluidplasma.magnetron1d`). The reactions, species and global models it uses are
 `globalplasma`'s, whose rates come from plasmacoll's cross sections, the same data its
 Monte Carlo collisions use, so a fluid and a kinetic model of the same plasma differ in
 their physics, not their data.
@@ -18,6 +20,10 @@ gas coupled to it (`fluidplasma.spatial.neutrals`).
 momentum and quasineutral electrons with an anomalous collision frequency and an
 energy equation with wall losses, the discharge current from the voltage
 (`fluidplasma.hall`).
+`fluidplasma.quasilinear` turns the linear spectrum of the electron-cyclotron drift and
+modified two-stream instabilities (`fluidplasma.dispersion.CyclotronDispersion`) and a
+saturation rule into an anomalous electron collision frequency, a first physics-based
+closure for that model.
 
 `DriftFluid2D` is the axial-azimuthal plane of a magnetron discharge, a drift fluid with
 Hall-tensor electrons, inertial ions, the gas and Poisson's equation, in which spokes grow
@@ -52,14 +58,17 @@ from fluidplasma.driftfluid2d import (
 from fluidplasma.driftfluid3d import DriftFluid3D, DriftFluid3DState
 from fluidplasma.fluid1d import (
     Boundary,
+    CrossFieldTransport,
     Fluid1D,
     FluidSpecies,
     FluidState,
+    HallParameter,
     PotentialBoundary,
 )
 from fluidplasma.front1d import FrontState, IonizationFront1D
 from fluidplasma.gas_coupling import GasCoupledDriftFluid, GasWindow
 from fluidplasma.hall import HallState, HallThruster1D
+from fluidplasma.magnetron1d import Magnetron1D
 from fluidplasma.mhd import MHD2D
 from fluidplasma.mhd3d import MHD3D
 from fluidplasma.spatial import (
@@ -82,6 +91,7 @@ __all__ = [
     "Boundary",
     "CellGrid",
     "Conductor",
+    "CrossFieldTransport",
     "DriftFluid2D",
     "DriftFluid2DState",
     "DriftFluid3D",
@@ -94,6 +104,7 @@ __all__ = [
     "FrontState",
     "GasCoupledDriftFluid",
     "GasWindow",
+    "HallParameter",
     "HallState",
     "HallThruster1D",
     "InductiveField2D",
@@ -101,6 +112,7 @@ __all__ = [
     "InductiveSolution",
     "IonizationFront1D",
     "MHD2D",
+    "Magnetron1D",
     "MHD3D",
     "PlasmaRegion",
     "PotentialBoundary",

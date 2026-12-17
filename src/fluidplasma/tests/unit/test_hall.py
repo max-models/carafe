@@ -13,9 +13,12 @@ from plasmacoll.constants import ELEMENTARY_CHARGE
 from fluidplasma import HallThruster1D
 from fluidplasma.hall import (
     XENON,
+    CharoyField,
+    CosineSource,
     ElectronContext,
     ExponentialWallLoss,
     GaussianField,
+    PrescribedSource,
     TwoZoneBohm,
     xenon_elastic_rate,
     xenon_excitation_rate,
@@ -183,3 +186,84 @@ def test_the_dataset_and_a_continued_run(spt100) -> None:
     assert len(more.history["time"]) == len(state.history["time"]) + 4
     assert more.time == pytest.approx(state.time + 2.0e-6, rel=1e-3)
     assert model.stable_step(more) > 0.0
+
+
+# -- the prescribed source (the Charoy benchmark) -------------------------------------
+
+
+@pytest.fixture(scope="module")
+def charoy():
+    """The Charoy case at Bohm's 1/16, run to its steady state."""
+    model = HallThruster1D.charoy(cells=80)
+    return model, model.run(3.0e-5, samples=60)
+
+
+def test_the_cosine_source_carries_its_ion_current() -> None:
+    source = CosineSource(0.0025, 0.01, 400.0)
+    z = np.linspace(0.0, 0.025, 200001)
+    rate = source(z)
+    assert np.all(rate >= 0.0)
+    assert rate[(z < 0.0025) | (z > 0.01)].max() == 0.0
+    assert E * np.trapezoid(rate, z) == pytest.approx(400.0, rel=1e-6)
+    assert source(0.00625) == pytest.approx(source.peak)
+
+
+def test_the_charoy_field_has_its_three_values() -> None:
+    field_ = CharoyField()
+    assert field_(np.array([0.0]))[0] == pytest.approx(6.0e-3)
+    assert field_(np.array([0.0075]))[0] == pytest.approx(10.0e-3)
+    assert field_(np.array([0.025]))[0] == pytest.approx(1.0e-3)
+    z = np.linspace(0.0, 0.025, 101)
+    assert np.argmax(field_(z)) == np.argmin(np.abs(z - 0.0075))
+
+
+def test_a_source_is_checked_and_wrapped() -> None:
+    model = HallThruster1D.charoy(cells=20, source=lambda z: np.full_like(z, 1.0e21))
+    assert isinstance(model.source, PrescribedSource)
+    assert model.source.electron_temperature == 10.0
+    assert model.mass_flow == pytest.approx(
+        model.mass * model.area * 1.0e21 * model.length
+    )
+    with pytest.raises(ValueError, match="negative"):
+        HallThruster1D.charoy(cells=20, source=lambda z: -np.ones_like(z))
+    collisionless = HallThruster1D.charoy(cells=20, anomalous=lambda c: 0.0 * c.z)
+    with pytest.raises(ValueError, match="collision frequency"):
+        collisionless.initial_state()
+
+
+def test_with_collisions_a_source_keeps_the_coulomb_collisions() -> None:
+    model = HallThruster1D.charoy(cells=20, collisions=True)
+    state = model.initial_state()
+    classical = model.classical_frequency(
+        state.neutral_density, state.ion_density, state.electron_temperature
+    )
+    assert np.all(classical > 0.0)
+    assert np.all(state.neutral_density == 0.0)
+
+
+def test_the_charoy_case_reaches_a_steady_state(charoy) -> None:
+    model, state = charoy
+    current = state.history["discharge_current"]
+    assert np.ptp(current[-10:]) < 1e-6 * current[-1]
+    assert np.all(state.neutral_density == 0.0)
+    # every ion born leaves; the potential hump in front of the anode sends about a
+    # third of them back to it (36 % at 80 cells)
+    produced = E * np.sum(model.pairs) * model.h
+    assert produced == pytest.approx(400.0, rel=2e-3)
+    assert 0.5 * produced < state.ion_current < 0.8 * produced
+    # the ions are accelerated through most of the 200 V; T_e peaks near Charoy's 50 eV
+    exit_speed = np.sqrt(2.0 * E * 200.0 / model.mass)
+    assert 0.8 * exit_speed < state.ion_velocity[-1] < 1.2 * exit_speed
+    assert 30.0 < state.electron_temperature.max() < 80.0
+    assert state.potential.max() > 200.0  # the hump in front of the anode
+
+
+def test_the_charoy_case_conserves_the_ions() -> None:
+    model = HallThruster1D.charoy(cells=40)
+    start = model.run(2.0e-5, samples=10)
+    total = np.sum(start.ion_density) * model.h
+    end = model.run(2.0e-6, start, samples=10)
+    change = np.sum(end.ion_density) * model.h - total
+    produced = np.sum(model.pairs) * model.h * (end.time - start.time)
+    out = model.boundary_budget[1] - model.boundary_budget[0]
+    assert change == pytest.approx(produced - out, rel=1e-9, abs=1e-9 * produced)
