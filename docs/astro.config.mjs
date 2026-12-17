@@ -16,6 +16,7 @@ export default defineDocs({
 		labels: {
 			'fluidplasma.spoke_sputtering': 'Spoke sputtering',
 			'fluidplasma.fluid1d': 'Fluid 1D',
+			'fluidplasma.magnetron1d': 'Magnetron 1D',
 			'fluidplasma.spatial.grid': 'Cell grid',
 			'fluidplasma.spatial.fluid': 'Plasma fluid',
 			'fluidplasma.spatial.inductive': 'Inductive field 2D',
