@@ -17,6 +17,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `HallThruster1D(source=...)`: a prescribed pair source (`PrescribedSource`, `CosineSource`)
+  in place of the neutrals and the electron-impact chemistry, ions born at rest and electrons at
+  a given temperature, with `collisions=False` for collisionless electrons and `wall_loss=None`.
+  `HallThruster1D.charoy()` is the 1D counterpart of the Charoy et al. (2019) benchmark
+  (`CharoyField`, 400 A/m^2 on 0.25-1 cm, 200 V to the emission plane at 2.4 cm). With Bohm's
+  1/16 it reaches a steady state with a hump in front of the anode, ions leaving at about
+  18 km/s and T_e peaking near 60 eV; with the thruster's two-zone 1/160 the region between the
+  anode and the source starves and half of the voltage falls across the first cell.
 - `MHD2D(..., backend="cupy")`: the per-patch work buffers, the seven kernels and the
   stable-step reduction on the GPU, through cunumpy's dispatch. The fields stay NumPy
   because patchwork exchanges their halos, refluxes and restricts them on the host, so each

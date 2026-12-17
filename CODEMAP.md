@@ -63,7 +63,7 @@ rules/                 GitHub branch-protection rulesets for devel and main (JSO
 |---|---|---|---|
 | `TargetRecorder`, `sputtering_report`, `SputteringReport` | spoke_sputtering.py | cathode flux, energy and sputtered flux per species along `y` and time; spoke mode, phase, modulation, shares, Jensen ratio | `dataset`; `spoke_phase`, `jensen_ratio`, `phase_average` |
 | `Fluid1D`, `FluidSpecies`, `Boundary`, `PotentialBoundary`, `FluidState` | fluid1d.py | implicit 1D fluid (Scharfetter-Gummel fluxes, Newton, backward Euler) | `pack`, `step`, `advance`, `steady_state`, `state`, `set_boundary`, `balance` |
-| `HallThruster1D`, `HallState` | hall.py | Boeuf-Garrigues / LANDMARK-style 1D Hall thruster | `initial_state`, `run`, `stable_step`; `HallState.specific_impulse` |
+| `HallThruster1D`, `HallState` | hall.py | Boeuf-Garrigues / LANDMARK-style 1D Hall thruster | `initial_state`, `run`, `stable_step`, `charoy` (prescribed `CosineSource`); `HallState.specific_impulse` |
 | `IonizationFront1D`, `FrontState` | front1d.py | spoke front along the racetrack: kinetic ions on (y, v), lumped electrons, Poisson | `uniform`, `step`, `run`, `front_position`, `to_dataset` |
 | `DriftFluid2D`, `DriftFluid2DState`, `Run` | driftfluid2d.py | magnetron (x axial, y azimuthal periodic) drift fluid; SSP-RK3, sparse Poisson | `initial_state`, `step`, `run`, `suggest_timestep`, `linear_modes`, `cathode_budget` |
 | `spoke_report`, `fit_mode`, `boeuf_dispersion_roots`, `gradient_drift_roots` | driftfluid2d.py | spoke diagnostics and cold-ion linear theory | |
