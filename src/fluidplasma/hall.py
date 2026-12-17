@@ -49,6 +49,22 @@ Katz 2008, appendix E), to be replaced by plasmacoll's xenon cross sections thro
 LANDMARK / HallThruster.jl exponential form, a PLACEHOLDER for a sheath model with
 secondary emission.
 
+A **prescribed source** (``source=``, a `PrescribedSource` such as `CosineSource`) replaces
+the neutrals and the electron-impact chemistry by given pairs: ions born at rest and
+electrons born with a given temperature at the rate ``S(z)``, with no neutrals, no
+excitation or elastic losses and (with ``collisions=False``) no classical collisions, so
+the electrons cross the field by the anomalous closure alone. This is the setting of the
+2D axial-azimuthal PIC benchmark of Charoy et al. (2019): a cosine source on 0.25-1 cm
+carrying 400 A/m^2 of ion current, 10 eV electrons and 0.5 eV ions, 200 V to an
+emission plane at 2.4 cm (`HallThruster1D.charoy`). The heavy-particle and energy
+equations become::
+
+      dn_i/dt + d(n_i u_i)/dz = S
+      d(n_i u_i)/dt + d(n_i u_i^2 + n_i e T_i / M)/dz = (e / M) n_i E
+      d(3/2 n T_e)/dt + d(5/2 n u_e T_e + q)/dz = -n u_e E + 3/2 T_birth S - n W
+
+and the ions reaching the anode leave the domain instead of returning as neutrals.
+
 Not yet: ion losses to the walls, double ions, an anode sheath, a cathode in the domain
 with a plume beyond it.
 """
@@ -75,11 +91,14 @@ from fluidplasma._profiling import _PROFILE_TAGS
 __all__ = [
     "XENON",
     "XENON_ION",
+    "CharoyField",
+    "CosineSource",
     "ElectronContext",
     "ExponentialWallLoss",
     "GaussianField",
     "HallState",
     "HallThruster1D",
+    "PrescribedSource",
     "TwoZoneBohm",
     "xenon_reactions",
 ]
@@ -268,6 +287,94 @@ class GaussianField:
         return self.peak * np.exp(-0.5 * ((z - self.location) / width) ** 2)
 
 
+@dataclass(frozen=True)
+class CharoyField:
+    """Two Gaussian halves meeting at the peak, with given values at the two ends.
+
+    The field of the Charoy et al. (2019) benchmark: each half is ``a exp(-(z - z_m)^2 /
+    2 sigma^2) + c``, with ``a`` and ``c`` set so that it is ``peak`` at ``z_m`` and the
+    given value at its end of the domain.
+
+    Attributes:
+        peak: The largest field (T).
+        location: Where it peaks, ``z_m`` (m).
+        width: The Gaussian width ``sigma`` of both halves (m).
+        anode: ``B`` at ``z = 0`` (T).
+        end: ``B`` at ``z = length`` (T).
+        length: The domain length (m).
+    """
+
+    peak: float = 10.0e-3
+    location: float = 0.0075
+    width: float = 0.00625
+    anode: float = 6.0e-3
+    end: float = 1.0e-3
+    length: float = 0.025
+
+    def __call__(self, z: np.ndarray) -> np.ndarray:
+        """``B(z)`` (T)."""
+        z = np.asarray(z, dtype=float)
+        halves = []
+        for edge, value in ((0.0, self.anode), (self.length, self.end)):
+            drop = np.exp(-0.5 * ((edge - self.location) / self.width) ** 2)
+            amplitude = (self.peak - value) / (1.0 - drop)
+            halves.append(
+                amplitude * np.exp(-0.5 * ((z - self.location) / self.width) ** 2)
+                + self.peak
+                - amplitude
+            )
+        return np.where(z < self.location, halves[0], halves[1])
+
+
+@dataclass(frozen=True)
+class PrescribedSource:
+    """Pairs created at a given rate instead of ionization of a neutral gas.
+
+    Attributes:
+        rate: ``S(z)`` (m^-3 s^-1), a callable of the positions.
+        electron_temperature: The temperature ``T_birth`` (eV) of the electrons born; each
+            brings ``3/2 T_birth`` of energy.
+    """
+
+    rate: Callable[[np.ndarray], np.ndarray]
+    electron_temperature: float = 10.0
+
+    def __call__(self, z: np.ndarray) -> np.ndarray:
+        """``S(z)`` on the positions (m^-3 s^-1)."""
+        return np.asarray(self.rate(np.asarray(z, dtype=float)), dtype=float)
+
+
+@dataclass(frozen=True)
+class CosineSource:
+    """The cosine profile of Charoy et al.: ``S_0 cos(pi (z - z_m) / (z_2 - z_1))`` on ``[z_1, z_2]``.
+
+    ``S_0 = pi J_M / (2 e (z_2 - z_1))``, so that the ions born carry the current density
+    ``J_M = e int S dz``.
+
+    Attributes:
+        start: ``z_1`` (m).
+        stop: ``z_2`` (m).
+        ion_current: ``J_M`` (A/m^2).
+    """
+
+    start: float = 0.0025
+    stop: float = 0.01
+    ion_current: float = 400.0
+
+    @property
+    def peak(self) -> float:
+        """``S_0`` (m^-3 s^-1)."""
+        return np.pi * self.ion_current / (2.0 * E * (self.stop - self.start))
+
+    def __call__(self, z: np.ndarray) -> np.ndarray:
+        """``S(z)`` (m^-3 s^-1)."""
+        z = np.asarray(z, dtype=float)
+        middle = 0.5 * (self.start + self.stop)
+        phase = np.pi * (z - middle) / (self.stop - self.start)
+        inside = (z >= self.start) & (z <= self.stop)
+        return np.where(inside, self.peak * np.maximum(np.cos(phase), 0.0), 0.0)
+
+
 # -- the state --------------------------------------------------------------------------
 
 
@@ -410,17 +517,20 @@ class HallState:
         "current": r"J = e n (u_i - u_e) = \text{const}, \qquad \int_0^{z_c} E\, dz = V_d",
         "energy": r"\partial_t \left(\tfrac{3}{2} n T_e\right) + \partial_z \left(\tfrac{5}{2} n u_e T_e - \tfrac{5}{2} \mu_\perp n T_e \partial_z T_e\right) = -n u_e E - n n_n \sum_j k_j \varepsilon_j - n W(T_e)",
         "performance": r"T = M A n_i u_i^2 \big|_{\text{exit}}, \quad I_{sp} = \frac{T}{\dot m g_0}, \quad \eta_a = \frac{T^2}{2 \dot m I_d V_d}",
+        "prescribed_source": r"n_n = 0, \quad \partial_t n_i + \partial_z (n_i u_i) = S(z), \quad \partial_t \left(\tfrac{3}{2} n T_e\right) + \dots = -n u_e E + \tfrac{3}{2} T_{\rm birth} S - n W",
     },
     assumptions=(
         "one dimension along the axis, quasineutral, singly charged ions isothermal at $T_i$",
         "neutrals at a fixed speed; the ions reaching the anode return as neutrals",
         r"the anomalous collision frequency a closure, two-zone Bohm by default",
         r"xenon rate coefficients and the wall loss $W$ are PLACEHOLDERS (Goebel and Katz fits; the LANDMARK exponential form)",
+        r"with a prescribed source: no neutrals, ions born at rest, no electron-impact losses; the anode absorbs the ions",
     ),
     references=(
         "J.-P. Boeuf and L. Garrigues, J. Appl. Phys. 84, 3541 (1998)",
         "T. A. Marks and B. A. Jorns, HallThruster.jl, J. Open Source Softw. 8, 4672 (2023)",
         "D. M. Goebel and I. Katz, Fundamentals of Electric Propulsion (2008), appendix E",
+        "T. Charoy et al., Plasma Sources Sci. Technol. 28, 105010 (2019)",
     ),
 )
 @dataclass
@@ -437,9 +547,15 @@ class HallThruster1D:
         cells: The number of cells.
         magnetic_field: ``B(z)`` (T), a callable of the positions.
         anomalous: ``nu_ano`` (1/s), a callable of an `ElectronContext`.
-        wall_loss: ``W`` (eV/s per electron), a callable of an `ElectronContext`.
+        wall_loss: ``W`` (eV/s per electron), a callable of an `ElectronContext`, or
+            ``None`` for none.
         reactions: ``{"ionization", "excitation", "elastic"}`` reactions of the
-            electrons with the gas (`xenon_reactions` by default).
+            electrons with the gas (`xenon_reactions` by default); unused with a source.
+        source: A `PrescribedSource` (or any callable of the positions giving ``S``
+            in m^-3 s^-1, with electrons born at 10 eV) in place of the neutrals and
+            the ionization; ``None`` for the neutral gas.
+        collisions: Whether the electrons have the classical (electron-neutral and
+            Coulomb) collisions besides ``nu_ano``.
         neutral_speed: ``u_n`` (m/s).
         ion_temperature: ``T_i`` (eV).
         anode_temperature: ``T_e`` at the anode (eV).
@@ -461,8 +577,10 @@ class HallThruster1D:
         default_factory=GaussianField
     )
     anomalous: Closure = field(default_factory=TwoZoneBohm)
-    wall_loss: Closure = field(default_factory=ExponentialWallLoss)
+    wall_loss: Closure | None = field(default_factory=ExponentialWallLoss)
     reactions: Mapping[str, Reaction] = field(default_factory=xenon_reactions)
+    source: Callable[[np.ndarray], np.ndarray] | None = None
+    collisions: bool = True
     neutral_speed: float = unit_field("m / s", 150.0)
     ion_temperature: float = unit_field("eV", 0.1)
     anode_temperature: float = unit_field("eV", 3.0)
@@ -481,7 +599,11 @@ class HallThruster1D:
             raise ValueError("the cathode must be in the domain")
         if self.cells < 4:
             raise ValueError("need at least 4 cells")
-        if self.mass_flow <= 0.0 or self.area <= 0.0 or self.neutral_speed <= 0.0:
+        if (
+            (self.mass_flow <= 0.0 and self.source is None)
+            or self.area <= 0.0
+            or self.neutral_speed <= 0.0
+        ):
             raise ValueError("mass_flow, area and neutral_speed must be > 0")
         if self.limiter not in LIMITERS:
             raise ValueError(f"limiter must be one of {sorted(LIMITERS)}")
@@ -495,14 +617,28 @@ class HallThruster1D:
         self.b = np.asarray(self.magnetic_field(self.z), dtype=float)
         #: the share of every cell between the anode and the cathode line
         self._weights = np.clip((self.cathode - self.faces[:-1]) / self.h, 0.0, 1.0)
-        #: the neutrals entering at the anode (m^-2 s^-1)
-        self.inflow = self.mass_flow / (self.mass * self.area)
+        if self.source is not None and not isinstance(self.source, PrescribedSource):
+            self.source = PrescribedSource(self.source)
+        if self.source is None:
+            #: the pairs created per cell (m^-3 s^-1), with a prescribed source
+            self.pairs = None
+            #: the neutrals entering at the anode (m^-2 s^-1)
+            self.inflow = self.mass_flow / (self.mass * self.area)
+        else:
+            self.pairs = self.source(self.z)
+            if np.any(self.pairs < 0.0):
+                raise ValueError("the source must not be negative")
+            self.inflow = 0.0
+            # the mass flow the ions born carry out (for I_sp and the efficiency)
+            self.mass_flow = float(self.mass * self.area * np.sum(self.pairs) * self.h)
 
     # -- the state ---------------------------------------------------------------------
 
     def initial_state(self) -> HallState:
         """A start: neutrals from the anode, a plasma near the exit, a guess of ``u_i`` and ``T_e``."""
         z, lch = self.z, self.channel_length
+        if self.pairs is not None:
+            return self._source_initial_state()
         anode_density = self.inflow / self.neutral_speed
         burnt = 0.5 * (1.0 + np.tanh((z - 0.8 * lch) / (0.1 * lch)))
         nn = anode_density * (1.0 - 0.95 * burnt)
@@ -515,19 +651,43 @@ class HallThruster1D:
         ui = -bohm + (exit_speed + bohm) * ramp
         return self.state(nn, ni, ni * ui, te, time=0.0)
 
+    def _source_initial_state(self) -> HallState:
+        """A start with a prescribed source: the ions born leave at a fraction of ``sqrt(2 e V_d / M)``."""
+        z = self.z
+        exit_speed = 0.5 * np.sqrt(2.0 * E * self.discharge_voltage / self.mass)
+        produced = np.cumsum(self.pairs) * self.h
+        bohm = np.sqrt(E * self.anode_temperature / self.mass)
+        ramp = np.clip(z / self.length, 0.0, 1.0)
+        ui = -bohm + (exit_speed + bohm) * ramp
+        flux = np.maximum(produced, 0.05 * produced[-1])
+        ni = np.maximum(flux / np.maximum(np.abs(ui), bohm), DENSITY_FLOOR)
+        temperature = getattr(self.source, "electron_temperature", 10.0)
+        te = np.full(self.cells, max(temperature, self.anode_temperature))
+        return self.state(np.zeros(self.cells), ni, ni * ui, te, time=0.0)
+
     def _mobility(
         self, nn: np.ndarray, ni: np.ndarray, te: np.ndarray, anomalous: np.ndarray
     ) -> np.ndarray:
         """The cross-field mobility ``mu`` (m^2/(V s)) on the cells."""
+        nu = self.classical_frequency(nn, ni, te) + anomalous
+        if np.any(nu <= 0.0):
+            raise ValueError("the electron collision frequency must be > 0")
+        hall = E * self.b / (ELECTRON_MASS * nu)
+        return E / (ELECTRON_MASS * nu) / (1.0 + hall**2)
+
+    def classical_frequency(
+        self, nn: np.ndarray, ni: np.ndarray, te: np.ndarray
+    ) -> np.ndarray:
+        """The classical collision frequency ``nu_en + nu_ei`` (1/s); 0 without ``collisions``."""
+        if not self.collisions:
+            return np.zeros_like(np.asarray(te, dtype=float))
         elastic = nn * self.reactions["elastic"].coefficients(te, 0.0)
         # electron-ion collisions, NRL formulary (ln Lambda for T_e > 10 eV, at least 1)
         log_lambda = np.maximum(
             24.0 - np.log(np.sqrt(ni * 1.0e-6) / np.maximum(te, TE_FLOOR)), 1.0
         )
         coulomb = 2.91e-12 * ni * log_lambda * np.maximum(te, TE_FLOOR) ** -1.5
-        nu = elastic + coulomb + anomalous
-        hall = E * self.b / (ELECTRON_MASS * nu)
-        return E / (ELECTRON_MASS * nu) / (1.0 + hall**2)
+        return elastic + coulomb
 
     def _electrons(
         self, nn: np.ndarray, ni: np.ndarray, gi: np.ndarray, te: np.ndarray
@@ -620,7 +780,7 @@ class HallThruster1D:
         ni: np.ndarray,
         gi: np.ndarray,
         efield: np.ndarray,
-        ionization_frequency: np.ndarray,
+        ionization_frequency: np.ndarray | None,
         sound: np.ndarray,
         anode_bohm: float,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -648,16 +808,24 @@ class HallThruster1D:
         momentum_flux = 0.5 * (momentum_left + momentum_right) - 0.5 * wave * (
             mass_right - mass_left
         )
-        neutral_flux = np.empty(self.cells + 1)
-        neutral_flux[0] = self.inflow - mass_flux[0]  # the anode returns the ions
-        neutral_flux[1:] = self.neutral_speed * nn
-        ionization = ionization_frequency * nn
-        dnn = -np.diff(neutral_flux) / self.h - ionization
+        neutral_flux = np.zeros(self.cells + 1)
+        if ionization_frequency is None:
+            # a prescribed source: no neutrals, ions born at rest, the anode absorbs them
+            ionization = self.pairs
+            birth_speed = 0.0
+        else:
+            neutral_flux[0] = self.inflow - mass_flux[0]  # the anode returns the ions
+            neutral_flux[1:] = self.neutral_speed * nn
+            ionization = ionization_frequency * nn
+            birth_speed = self.neutral_speed
+        dnn = -np.diff(neutral_flux) / self.h - (
+            0.0 if ionization_frequency is None else ionization
+        )
         dni = -np.diff(mass_flux) / self.h + ionization
         dgi = (
             -np.diff(momentum_flux) / self.h
             + E / self.mass * ni * efield
-            + ionization * self.neutral_speed
+            + ionization * birth_speed
         )
         ends = np.array(
             [neutral_flux[0] + mass_flux[0], neutral_flux[-1] + mass_flux[-1]]
@@ -701,17 +869,22 @@ class HallThruster1D:
         constant[-1] = (backward[-1] - 2.0 * face_kappa[-1] / h) * tc
 
         losses = np.zeros(self.cells)
-        for reaction in self.reactions.values():
-            rate = reaction.coefficients(te, 0.0)
-            if reaction.elastic_mass is not None:
-                per_event = 3.0 * ELECTRON_MASS / reaction.elastic_mass * te
-            else:
-                per_event = reaction.electron_energy_loss
-            losses += nn * rate * per_event
-        losses += np.asarray(self.wall_loss(context), dtype=float)
+        heating = -flux * electrons["field"]
+        if self.pairs is None:
+            for reaction in self.reactions.values():
+                rate = reaction.coefficients(te, 0.0)
+                if reaction.elastic_mass is not None:
+                    per_event = 3.0 * ELECTRON_MASS / reaction.elastic_mass * te
+                else:
+                    per_event = reaction.electron_energy_loss
+                losses += nn * rate * per_event
+        else:
+            birth = getattr(self.source, "electron_temperature", 10.0)
+            heating = heating + 1.5 * birth * self.pairs
+        if self.wall_loss is not None:
+            losses += np.asarray(self.wall_loss(context), dtype=float)
         # losses per electron and eV of T_e, implicit in T_e (keeps it positive)
         sink = n_new * losses / np.maximum(te, TE_FLOOR)
-        heating = -flux * electrons["field"]
 
         diagonal = 1.5 * n_new / dt + sink + (left[1:] - right[:-1]) / h
         upper = right[1:-1] / h
@@ -724,6 +897,48 @@ class HallThruster1D:
         bands[1] = diagonal
         bands[2, :-1] = lower
         return np.maximum(solve_banded((1, 1), bands, rhs), TE_FLOOR)
+
+    # -- cases -----------------------------------------------------------------------------
+
+    @classmethod
+    def charoy(
+        cls, anomalous: Closure | None = None, cells: int = 100, **settings
+    ) -> HallThruster1D:
+        """The 1D counterpart of the Charoy et al. (2019) axial-azimuthal benchmark.
+
+        Xenon, 2.5 cm, 200 V between the anode and the emission plane at 2.4 cm, the field
+        `CharoyField` (10 mT at 0.75 cm, 6 mT at the anode, 1 mT at the end), the cosine
+        source on 0.25-1 cm carrying 400 A/m^2 with electrons born at 10 eV and ions at
+        0.5 eV, no neutrals, no collisions and no wall loss: the electrons cross the field
+        by ``anomalous`` alone, Bohm's ``omega_ce / 16`` everywhere by default (a stand-in
+        for the closure the azimuthal instabilities give in the PIC). With the thruster's
+        two-zone ``1/160`` inside the field peak the region between the anode and the
+        source starves: it has no ions of its own, its resistance grows as it empties, and
+        about half of the voltage falls across the first cell. ``T_e`` is held at 10 eV at
+        the anode and at the end (the emission temperature). ``settings`` override the
+        other attributes.
+        """
+        field_ = CharoyField()
+        defaults = {
+            "discharge_voltage": 200.0,
+            "channel_length": field_.location,
+            "length": field_.length,
+            "cathode": 0.024,
+            "area": 1.0,
+            "magnetic_field": field_,
+            "anomalous": anomalous
+            if anomalous is not None
+            else TwoZoneBohm(1.0 / 16.0, 1.0 / 16.0, 0.0),
+            "wall_loss": None,
+            "source": PrescribedSource(CosineSource(), electron_temperature=10.0),
+            "collisions": False,
+            "ion_temperature": 0.5,
+            "anode_temperature": 10.0,
+            "cathode_temperature": 10.0,
+            "cells": cells,
+        }
+        defaults.update(settings)
+        return cls(**defaults)
 
     # -- stepping ---------------------------------------------------------------------------
 
@@ -741,7 +956,11 @@ class HallThruster1D:
         electrons = self._electrons(nn, ni, gi, te)
         sound = np.sqrt(E * (te + self.ion_temperature) / self.mass)
         dt = self.cfl * self.h / float(np.max(np.abs(gi / ni) + sound))
-        frequency = ni * self.reactions["ionization"].coefficients(te, 0.0)
+        frequency = (
+            None
+            if self.pairs is not None
+            else ni * self.reactions["ionization"].coefficients(te, 0.0)
+        )
         bohm = float(np.sqrt(E * te[0] / self.mass))
         args = (electrons["field"], frequency, sound, bohm)
         d1 = self._heavy_rhs(nn, ni, gi, *args)
