@@ -29,6 +29,7 @@ src/fluidplasma/
   dispersion/
     __init__.py        LocalDispersion: local gradient-drift dispersion with kinetic ions
     eigenmodes.py      NonlocalDispersion: eigenmodes across a 1D profile
+    cyclotron.py       CyclotronDispersion: kinetic ECDI / MTSI relation (Bernstein sums)
   spatial/             spatially resolved RF-driver models (needs the `spatial` extra)
     grid.py            CellGrid: tensor grid, x-y cut or r-z, metric and FV operators
     patches.py         PatchGrid: leaf cells of a patchwork hierarchy, same interface as CellGrid
@@ -73,6 +74,7 @@ rules/                 GitHub branch-protection rulesets for devel and main (JSO
 | `MHD2D`, `harris_sheets` | mhd.py | 2.5D MHD on patches, SSP-RK2, HLLD, constrained transport | `orszag_tang`, `rotor`, `blast_wave`, `set_state`, `step`, `run`, `current_tags`, `regrid`, `divergence`, `dataset` |
 | `MHD3D` | mhd3d.py | 3D MHD on patches, edge vector potential | same as MHD2D (fewer test problems) |
 | `LocalDispersion`, `Plasma`, `ColdIons`, `KineticIons` | dispersion/__init__.py | local roots of the gradient-drift instability | `roots`, `scan`; `scan_profile` |
+| `CyclotronDispersion`, `DriftPlasma` | dispersion/cyclotron.py | kinetic ECDI / MTSI roots of a uniform drifting plasma | `solve`, `roots`, `scan`, `spectrum`, `fastest_mode` |
 | `NonlocalDispersion`, `Equilibrium`, `Eigenmodes` | dispersion/eigenmodes.py | nonlocal eigenvalue problem in omega per k_y | `solve`, `scan`; `Equilibrium.boeuf`, `from_profiles` |
 | `momentum_budget`, `loop_identity`, `mode_fluxes` | transport.py | exact y-averaged flux identity terms from 2D moments | |
 | `CellGrid`, `PatchGrid` | spatial/grid.py, spatial/patches.py | the only places the geometry/metric enter; interchangeable | `cylindrical`, `mask`, `curl_curl`, `transport_faces`, `PatchGrid.refined`, `from_edges` |
@@ -156,6 +158,7 @@ from these cards.
 - Spoke model physics (mobility, Hall tensor, secondary emission) -> driftfluid2d.py (`DriftFluid2D`, `_DriftFluidCore`), 3D field shapes -> driftfluid3d.py (`arch_field`, `mobility_tensor`).
 - Spoke diagnostics (mode number, phase velocity) -> driftfluid2d.py (`spoke_report`, `fit_mode`, `mode_amplitudes`).
 - Linear gradient-drift theory -> dispersion/__init__.py (local), dispersion/eigenmodes.py (nonlocal), cold-ion roots in driftfluid2d.py.
+- ECDI / MTSI (cyclotron drift, modified two-stream) -> dispersion/cyclotron.py.
 - MHD test problems / refinement criterion -> mhd.py (`orszag_tang`, `rotor`, `harris_sheets`, `current_tags`), mhd3d.py.
 - Add a compiled kernel -> new folder under src/fluidplasma/kernels/ with `<name>_pyccel.py`, `<name>_numpy.py`, `__init__.py` copying an existing one.
 - Inductive field (2D, r-z, viscous electrons) -> spatial/inductive.py; geometry/metric -> spatial/grid.py, spatial/patches.py.

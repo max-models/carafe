@@ -17,6 +17,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `fluidplasma.dispersion.CyclotronDispersion` on a `DriftPlasma`: the kinetic
+  electrostatic relation of the electron-cyclotron drift (ECDI) and modified two-stream
+  (MTSI) instabilities, with magnetised drifting Maxwellian electrons (the Bernstein sum
+  over ``Gamma_n(b) Z(zeta_n)``, cut where ``Gamma_n`` falls below 1e-14, and its exact
+  ``k_z = 0`` form) and unmagnetised warm or cold ions with a flow. `solve` (Newton from
+  a guess), `roots` (grid search of a box), `scan` (a branch over ``k_y`` and ``k_z``),
+  `spectrum` and `fastest_mode` (the fastest growth over a ``(k_z, k_y)`` grid). The
+  tests check the Bernstein waves (to ``n omega_ce`` and ``omega_UH`` as ``k rho_e -> 0``),
+  the ``k_z -> 0`` limit, the cold-fluid MTSI quartic, the drift-driven ion-acoustic
+  limit at large ``k_z`` and the ECDI bands of a Hall thruster. `plasma_dispersion_function`
+  now uses four terms of its asymptotic series beyond ``|zeta| = 30``.
 - `MHD2D(..., backend="cupy")`: the per-patch work buffers, the seven kernels and the
   stable-step reduction on the GPU, through cunumpy's dispatch. The fields stay NumPy
   because patchwork exchanges their halos, refluxes and restricts them on the host, so each
