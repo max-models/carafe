@@ -632,6 +632,20 @@ class HallThruster1D:
             # the mass flow the ions born carry out (for I_sp and the efficiency)
             self.mass_flow = float(self.mass * self.area * np.sum(self.pairs) * self.h)
 
+    def _source_initial_state(self) -> HallState:
+        """A start with a prescribed source: the ions born leave at a fraction of ``sqrt(2 e V_d / M)``."""
+        z = self.z
+        exit_speed = 0.5 * np.sqrt(2.0 * E * self.discharge_voltage / self.mass)
+        produced = np.cumsum(self.pairs) * self.h
+        bohm = np.sqrt(E * self.anode_temperature / self.mass)
+        ramp = np.clip(z / self.length, 0.0, 1.0)
+        ui = -bohm + (exit_speed + bohm) * ramp
+        flux = np.maximum(produced, 0.05 * produced[-1])
+        ni = np.maximum(flux / np.maximum(np.abs(ui), bohm), DENSITY_FLOOR)
+        temperature = getattr(self.source, "electron_temperature", 10.0)
+        te = np.full(self.cells, max(temperature, self.anode_temperature))
+        return self.state(np.zeros(self.cells), ni, ni * ui, te, time=0.0)
+
     # -- the state ---------------------------------------------------------------------
 
     def initial_state(self) -> HallState:
@@ -650,20 +664,6 @@ class HallThruster1D:
         ramp = np.clip(z / (1.2 * lch), 0.0, 1.0)
         ui = -bohm + (exit_speed + bohm) * ramp
         return self.state(nn, ni, ni * ui, te, time=0.0)
-
-    def _source_initial_state(self) -> HallState:
-        """A start with a prescribed source: the ions born leave at a fraction of ``sqrt(2 e V_d / M)``."""
-        z = self.z
-        exit_speed = 0.5 * np.sqrt(2.0 * E * self.discharge_voltage / self.mass)
-        produced = np.cumsum(self.pairs) * self.h
-        bohm = np.sqrt(E * self.anode_temperature / self.mass)
-        ramp = np.clip(z / self.length, 0.0, 1.0)
-        ui = -bohm + (exit_speed + bohm) * ramp
-        flux = np.maximum(produced, 0.05 * produced[-1])
-        ni = np.maximum(flux / np.maximum(np.abs(ui), bohm), DENSITY_FLOOR)
-        temperature = getattr(self.source, "electron_temperature", 10.0)
-        te = np.full(self.cells, max(temperature, self.anode_temperature))
-        return self.state(np.zeros(self.cells), ni, ni * ui, te, time=0.0)
 
     def _mobility(
         self, nn: np.ndarray, ni: np.ndarray, te: np.ndarray, anomalous: np.ndarray
@@ -811,16 +811,16 @@ class HallThruster1D:
         neutral_flux = np.zeros(self.cells + 1)
         if ionization_frequency is None:
             # a prescribed source: no neutrals, ions born at rest, the anode absorbs them
-            ionization = self.pairs
+            ionization = np.asarray(self.pairs, dtype=float)
+            neutral_sink = np.zeros(self.cells)
             birth_speed = 0.0
         else:
             neutral_flux[0] = self.inflow - mass_flux[0]  # the anode returns the ions
             neutral_flux[1:] = self.neutral_speed * nn
             ionization = ionization_frequency * nn
+            neutral_sink = ionization
             birth_speed = self.neutral_speed
-        dnn = -np.diff(neutral_flux) / self.h - (
-            0.0 if ionization_frequency is None else ionization
-        )
+        dnn = -np.diff(neutral_flux) / self.h - neutral_sink
         dni = -np.diff(mass_flux) / self.h + ionization
         dgi = (
             -np.diff(momentum_flux) / self.h

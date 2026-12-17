@@ -34,6 +34,7 @@ PLACEHOLDER, since charge exchange makes it fall with the field in the sheath.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import xarray as xr
@@ -278,7 +279,7 @@ class Magnetron1D:
                 start.potential.values,
                 {"Ar+": start.ion_flux.values},
             )
-        options = {"dt": 1.0e-10, "max_dt": 1.0e-3, **settings}
+        options: dict[str, Any] = {"dt": 1.0e-10, "max_dt": 1.0e-3, **settings}
         state = model.steady_state(unknowns, **options)
         return self.dataset(model, state)
 

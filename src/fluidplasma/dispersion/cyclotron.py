@@ -215,7 +215,7 @@ def _omega_dataset(
     omega: np.ndarray, ky: np.ndarray, kz: np.ndarray, kx: float
 ) -> xr.Dataset:
     """``frequency`` and ``growth_rate`` on ``(kz, ky)``, with the fastest mode as attributes."""
-    growth = omega.imag
+    growth = np.imag(omega)
     attrs: dict[str, float] = {"kx": float(kx)}
     if np.isfinite(growth).any():
         i, j = np.unravel_index(np.nanargmax(growth), growth.shape)
@@ -223,11 +223,11 @@ def _omega_dataset(
             fastest_ky=float(ky[j]),
             fastest_kz=float(kz[i]),
             fastest_growth_rate=float(growth[i, j]),
-            fastest_frequency=float(omega[i, j].real),
+            fastest_frequency=float(np.real(omega[i, j])),
         )
     return xr.Dataset(
         {
-            "frequency": variable(("kz", "ky"), omega.real, "omega_r", "rad/s"),
+            "frequency": variable(("kz", "ky"), np.real(omega), "omega_r", "rad/s"),
             "growth_rate": variable(("kz", "ky"), growth, "gamma", "1/s"),
         },
         coords={
@@ -485,10 +485,10 @@ class CyclotronDispersion:
         size = max(re1 - re0, im1 - im0)
         inside = (
             np.isfinite(found)
-            & (found.real > re0 - size)
-            & (found.real < re1 + size)
-            & (found.imag > im0 - size)
-            & (found.imag < im1 + size)
+            & (np.real(found) > re0 - size)
+            & (np.real(found) < re1 + size)
+            & (np.imag(found) > im0 - size)
+            & (np.imag(found) < im1 + size)
         )
         unique: list[complex] = []
         for root in sorted(found[inside], key=lambda o: -o.imag):
@@ -582,7 +582,7 @@ class CyclotronDispersion:
             [[self.fastest(float(a), float(c), kx) for a in ky] for c in kzs]
         )
         # the neutral roots Newton reaches from the box are not growing modes
-        omega[~(omega.imag > GROWTH_THRESHOLD * self.plasma.omega_pi)] = complex(
+        omega[~(np.imag(omega) > GROWTH_THRESHOLD * self.plasma.omega_pi)] = complex(
             np.nan, np.nan
         )
         return _omega_dataset(omega, ky, kzs, kx)
@@ -614,6 +614,6 @@ class CyclotronDispersion:
             if curvature < 0:
                 step = 0.5 * (g0 - g2) / curvature * (kyv[j + 1] - kyv[j])
                 refined = self.solve(omega, best_ky + step, float(kzv[i]), kx)
-                if np.isfinite(refined) and refined.imag > omega.imag:
+                if np.isfinite(refined) and refined.imag > np.imag(omega):
                     best_ky, omega = best_ky + step, refined
         return best_ky, float(kzv[i]), omega

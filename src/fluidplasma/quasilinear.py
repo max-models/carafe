@@ -95,7 +95,7 @@ class MixingLength:
     ) -> float:
         """``|delta phi| = C gamma B / k_perp^2`` (V)."""
         k_perp2 = k[0] ** 2 + k[1] ** 2
-        return self.constant * max(omega.imag, 0.0) * plasma.b_field / k_perp2
+        return self.constant * max(np.imag(omega), 0.0) * plasma.b_field / k_perp2
 
 
 @dataclass(frozen=True)
@@ -116,7 +116,7 @@ class IonTrapping:
     ) -> float:
         """``|delta phi|`` (V)."""
         k2 = k[0] ** 2 + k[1] ** 2 + k[2] ** 2
-        doppler = omega.real - k[0] * plasma.ion_flow[0] - k[1] * plasma.ion_flow[1]
+        doppler = np.real(omega) - k[0] * plasma.ion_flow[0] - k[1] * plasma.ion_flow[1]
         return self.constant * plasma.ion_mass * doppler**2 / (2.0 * E * k2)
 
 
@@ -273,8 +273,8 @@ class QuasilinearTransport:
         dims = ("kz_ratio", "ky")
         return xr.Dataset(
             {
-                "frequency": variable(dims, omega.real, "omega_r", "rad/s"),
-                "growth_rate": variable(dims, omega.imag, "gamma", "1/s"),
+                "frequency": variable(dims, np.real(omega), "omega_r", "rad/s"),
+                "growth_rate": variable(dims, np.imag(omega), "gamma", "1/s"),
                 "potential": variable(dims, potential, "|delta phi|", "V"),
                 "force": variable(dims, force, "<delta n delta E_y>", "V m^-4"),
                 "collision_frequency": variable(dims, nu, "single-mode nu_ano", "1/s"),
@@ -336,7 +336,7 @@ class QuasilinearTransport:
             step = 0.5 * (g0 - g2) / (g0 - 2 * g1 + g2) * (kyv[j + 1] - kyv[j])
             k = (self.kx, ky + step, ratio * (ky + step))
             refined = CyclotronDispersion(plasma).solve(omega, k[1], k[2], k[0])
-            if np.isfinite(refined) and refined.imag > omega.imag:
+            if np.isfinite(refined) and refined.imag > np.imag(omega):
                 ky, omega = k[1], refined
                 potential, force = self._saturated(plasma, k, omega)
         nu = E * force / (ELECTRON_MASS * plasma.density * plasma.drift_velocity)
@@ -346,8 +346,8 @@ class QuasilinearTransport:
             "electron_flux": force / plasma.b_field,
             "ky": ky,
             "kz": ratio * ky,
-            "growth_rate": omega.imag,
-            "frequency": omega.real,
+            "growth_rate": np.imag(omega),
+            "frequency": np.real(omega),
             "potential": potential,
         }
 
