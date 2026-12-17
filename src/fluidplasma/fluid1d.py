@@ -47,14 +47,26 @@ over the half cell next to it (supersonic, as into a sheath), and a
 prescribed density flows in or out at the velocity of the last face between
 cells.
 
-Not yet: variable transport coefficients, a gas temperature equation, an ion
-energy equation.
+Magnetized electrons (``Fluid1D.cross_field``, a `CrossFieldTransport`) drift and
+diffuse across a magnetic field ``B(x)`` perpendicular to ``x``: their mobility and
+diffusion on every face are the classical cross-field ones,
+
+    mu_perp = (e / (m_e nu)) / (1 + (omega_ce / nu)^2),     D_perp = mu_perp T_e,
+    nu = nu_m(T_e) + nu_ano,                                omega_ce = e B / m_e,
+
+with the momentum-transfer frequency ``nu_m`` of the electron collisions on the gas (or
+``e / (m_e mu_e)`` of the electrons' mobility) and an anomalous collision frequency
+``nu_ano`` from a closure of the position, the field and ``T_e`` on the face (e.g.
+`HallParameter`, ``nu_ano = omega_ce / beta(x)``). The E x B and diamagnetic drifts
+along the third direction carry no flux along ``x``, and do no work.
+
+Not yet: a gas temperature equation, an ion energy equation, magnetized ions.
 """
 
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -65,7 +77,7 @@ from globalplasma.global_model import VolumeSource
 from globalplasma.reactions import Reaction
 from globalplasma.species import Species
 from methodcard import ConvergenceProblem, Rule, method
-from plasmacoll.constants import ELEMENTARY_CHARGE
+from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
 from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
 from scope_profiler import profile
@@ -74,10 +86,13 @@ from fluidplasma._profiling import _PROFILE_TAGS
 
 __all__ = [
     "Boundary",
+    "CrossFieldTransport",
     "Fluid1D",
     "FluidSpecies",
     "FluidState",
+    "HallParameter",
     "PotentialBoundary",
+    "TransportContext",
     "scharfetter_gummel",
 ]
 
@@ -385,6 +400,170 @@ class PotentialBoundary:
         return cls("field", value)
 
 
+@dataclass(frozen=True)
+class TransportContext:
+    """What a closure of the anomalous transport sees, on the faces.
+
+    Attributes:
+        x: The face positions (m).
+        magnetic_field: ``B`` (T), perpendicular to ``x``.
+        electron_temperature: ``T_e`` (eV), the mean of the two cells.
+        collision_frequency: ``nu_m`` (1/s), the classical momentum-transfer frequency.
+    """
+
+    x: np.ndarray
+    magnetic_field: np.ndarray
+    electron_temperature: np.ndarray
+    collision_frequency: np.ndarray
+
+    @property
+    def cyclotron_frequency(self) -> np.ndarray:
+        """The electron cyclotron frequency ``e B / m_e`` (rad/s)."""
+        return E * self.magnetic_field / ELECTRON_MASS
+
+
+#: A closure: the anomalous collision frequency ``nu_ano`` (1/s) on the faces.
+AnomalousClosure = Callable[[TransportContext], np.ndarray]
+
+
+@method(
+    equations={
+        "frequency": r"\nu_\mathrm{ano}(x) = \frac{\omega_{ce}(x)}{\beta(x)}, \qquad \omega_{ce} = \frac{eB}{m_e}",
+    },
+    assumptions=(
+        r"$\beta$ linear between the points and constant beyond them (one point: uniform)",
+        r"$\nu_\mathrm{ano}$ comes on top of the classical $\nu_m$, as picnic's ``hall_parameter``",
+    ),
+)
+@dataclass(frozen=True)
+class HallParameter:
+    """The anomalous collision frequency ``nu_ano = omega_ce / beta(x)`` of a Hall parameter.
+
+    Attributes:
+        points: ``(x [m], beta)`` pairs; ``beta`` is linear between them and constant
+            beyond them.
+    """
+
+    points: tuple[tuple[float, float], ...]
+
+    def __post_init__(self) -> None:
+        """Sort the points and check them."""
+        points = tuple(sorted((float(x), float(b)) for x, b in self.points))
+        if not points:
+            raise ValueError("a Hall parameter needs at least one point")
+        if any(b <= 0.0 for _, b in points):
+            raise ValueError("the Hall parameter must be > 0")
+        object.__setattr__(self, "points", points)
+
+    def beta(self, x: np.ndarray) -> np.ndarray:
+        """``beta`` at the positions ``x`` (m)."""
+        xs, betas = np.array(self.points).T
+        return np.interp(x, xs, betas)
+
+    def __call__(self, context: TransportContext) -> np.ndarray:
+        """``nu_ano`` on the faces (1/s)."""
+        return context.cyclotron_frequency / self.beta(context.x)
+
+
+@method(
+    equations={
+        "mobility": r"\mu_\perp = \frac{e}{m_e\nu}\,\frac{1}{1 + (\omega_{ce}/\nu)^2}, \qquad D_\perp = \mu_\perp T_e, \qquad \omega_{ce} = \frac{eB}{m_e}",
+        "frequency": r"\nu = \nu_m(T_e) + \nu_\mathrm{ano}, \qquad \nu_m = \sum_r K_r(T_e)\, n_{g,r} \quad \text{or} \quad \nu_m = \frac{e}{m_e \mu_e}",
+    },
+    assumptions=(
+        r"$\mathbf B$ perpendicular to $x$; the $\mathbf E\times\mathbf B$ and diamagnetic drifts along the third direction carry no flux along $x$ and do no work",
+        r"on every face: $B(x)$ there, $T_e$ the mean of the two cells, the gas density the mean of the two cells (that of the cell at an end)",
+        r"$\nu_m$ from the rate coefficients of the momentum-transfer reactions (their Maxwellian rates: a closure of the drift-diffusion, not a kinetic mobility), or from the electrons' mobility without them",
+        r"$\nu_\mathrm{ano}$ a closure of the face's position, field, $T_e$ and $\nu_m$: a residual still depends on its neighbours only",
+        r"the Einstein relation: no diffusion coefficient of the electrons may be given",
+    ),
+)
+@dataclass(frozen=True)
+class CrossFieldTransport:
+    """The electrons' mobility and diffusion across a magnetic field, on the faces.
+
+    Attributes:
+        magnetic_field: ``B`` (T) perpendicular to ``x``: a number or a function of the
+            positions (m).
+        collisions: The momentum-transfer reactions ``e + gas``, whose rate coefficients
+            times the density of the gas (a ``fixed`` species of the model) sum to
+            ``nu_m(T_e)``; none: ``nu_m = e / (m_e mu_e)`` of the electrons' mobility.
+        anomalous: The closure of the anomalous collision frequency (`AnomalousClosure`,
+            e.g. `HallParameter`); none: classical transport.
+
+    With ``B = 0`` and no anomalous collisions, the transport is the electrons' own
+    (with ``nu_m`` from their mobility).
+    """
+
+    magnetic_field: float | Callable[[np.ndarray], np.ndarray] = 0.0
+    collisions: Sequence[Reaction] = ()
+    anomalous: AnomalousClosure | None = None
+
+    def __post_init__(self) -> None:
+        """Check the collisions: each an electron on one other reactant."""
+        object.__setattr__(self, "collisions", tuple(self.collisions))
+        for reaction in self.collisions:
+            if "e" not in reaction.reactants or len(reaction.reactants) != 2:
+                raise ValueError(f"{reaction.name}: a collision is e + one target")
+
+    @staticmethod
+    def target(reaction: Reaction) -> str:
+        """The species an electron collides with in ``reaction``."""
+        reactants = list(reaction.reactants)
+        reactants.remove("e")
+        return reactants[0]
+
+    def field_at(self, x: np.ndarray) -> np.ndarray:
+        """``B`` (T) at the positions ``x`` (m)."""
+        if callable(self.magnetic_field):
+            return np.broadcast_to(
+                np.asarray(self.magnetic_field(x), dtype=float), np.shape(x)
+            )
+        return np.full(np.shape(x), float(self.magnetic_field))
+
+    def context(
+        self,
+        x: np.ndarray,
+        te: np.ndarray,
+        gas: Mapping[str, np.ndarray],
+        mobility: float,
+        gas_temperature: float,
+    ) -> TransportContext:
+        """The `TransportContext` on the faces ``x``.
+
+        ``te`` is ``T_e`` (eV) and ``gas`` the density of every target (m^-3) on the
+        faces, ``mobility`` the electrons' (``nu_m`` without collisions).
+        """
+        if self.collisions:
+            nu_m = np.zeros(np.shape(x))
+            for reaction in self.collisions:
+                rate = reaction.coefficients(te, gas_temperature)
+                nu_m = nu_m + rate * gas[self.target(reaction)]
+        else:
+            nu_m = np.full(np.shape(x), E / (ELECTRON_MASS * mobility))
+        return TransportContext(x, self.field_at(x), te, nu_m)
+
+    def coefficients(self, context: TransportContext) -> dict[str, np.ndarray]:
+        """``nu_m``, ``nu_ano``, ``nu``, ``mu_perp`` and ``D_perp`` on the faces."""
+        nu_m = context.collision_frequency
+        if self.anomalous is None:
+            nu_ano = np.zeros(np.shape(context.x))
+        else:
+            nu_ano = np.broadcast_to(
+                np.asarray(self.anomalous(context), dtype=float), np.shape(context.x)
+            )
+        nu = nu_m + nu_ano
+        hall = context.cyclotron_frequency / nu
+        mobility = E / (ELECTRON_MASS * nu) / (1.0 + hall * hall)
+        return {
+            "collision_frequency": nu_m,
+            "anomalous_collision_frequency": nu_ano,
+            "hall_parameter": hall,
+            "mobility": mobility,
+            "diffusion": mobility * context.electron_temperature,
+        }
+
+
 @dataclass
 class FluidState:
     """The fields on the cells and the fluxes on the faces.
@@ -519,10 +698,12 @@ def _fluid_problem() -> ConvergenceProblem:
         "losses": r"P_\mathrm{loss} = \sum R\,\varepsilon_e - \sum S\,\varepsilon_\mathrm{src}",
         "grid": r"x_i = (i + \tfrac12) h, \qquad E_{i+1/2} = -\frac{\phi_{i+1} - \phi_i}{h}, \qquad \frac{E_{i-1/2} - E_{i+1/2}}{h} + \frac{e\rho_i}{\varepsilon_0} = 0",
         "staggered": r"\Gamma_{i+1/2} = u_{i+1/2}\, \frac{n_i + n_{i+1}}{2}, \qquad \frac{\Pi_{i+1} - \Pi_i}{h} - \nu \Gamma^\mathrm{SG}_{i+1/2} + \left(\nu + \overline{L/n}\right)\Gamma_{i+1/2} = 0",
+        "cross_field": r"\mu_{e,i+1/2} = \mu_\perp\big(B(x_{i+1/2}),\ \nu_m(\bar T_e) + \nu_\mathrm{ano}\big), \qquad D_{e,i+1/2} = \mu_{e,i+1/2}\, \bar T_{e,i+1/2}",
     },
     order=2,
     assumptions=(
-        r"$D = \mu T$ unless given ($T_e$ for electrons, $T_g$ otherwise); constant transport coefficients; no gas or ion energy equation",
+        r"$D = \mu T$ unless given ($T_e$ for electrons, $T_g$ otherwise); constant transport coefficients but those of magnetized electrons; no gas or ion energy equation",
+        r"magnetized electrons: the cross-field mobility on every face, from $B$ there and the face's $T_e$, gas density and anomalous collision frequency, so the Scharfetter-Gummel flux and the Jacobian's colouring are unchanged",
         r"Scharfetter-Gummel fluxes on uniform cells; $D_e$ on a face with the mean $T_e$ of its cells; the Joule term the mean of $-\Gamma E$ on the two faces",
         r"a momentum ion: its face velocity an unknown, $\Pi = \Gamma^2/\bar n$ upwinded on the cells, its force $e/(M\mu)$ times the SG flux with $D = \mu T_g$; without inertia the SG flux exactly",
         r"$L$ the rate of the reactions destroying it (ions born at rest); Poisson's equation needs the Debye length resolved",
@@ -531,7 +712,7 @@ def _fluid_problem() -> ConvergenceProblem:
     references=(
         "[Hagelaar and Pitchford, Plasma Sources Sci. Technol. 14, 722 (2005)](https://doi.org/10.1088/0963-0252/14/4/011)",
     ),
-    components=(scharfetter_gummel, Boundary, Reaction),
+    components=(scharfetter_gummel, Boundary, Reaction, CrossFieldTransport),
     problem=_fluid_problem,
 )
 @dataclass
@@ -559,6 +740,8 @@ class Fluid1D:
             (`globalplasma.neutralizer.Neutralizer.beam_sources`): rates per
             unit density of fluid or fixed species, numbers or arrays on the
             cells, with the energy they give the electrons.
+        cross_field: The electrons' transport across a magnetic field
+            (`CrossFieldTransport`); ``None``: their own mobility and diffusion.
 
     The physical settings take astropy Quantities or strings such as
     ``"5 cm"``, ``"300 K"`` or ``"1e21 m^-3"`` too, converted to the units
@@ -581,6 +764,7 @@ class Fluid1D:
         "m^-3 / s", default_factory=dict, array=True
     )
     volume_sources: Sequence[VolumeSource] = ()
+    cross_field: CrossFieldTransport | None = None
 
     def __post_init__(self) -> None:
         """Check the species and index the unknowns."""
@@ -630,6 +814,22 @@ class Fluid1D:
             for name, v in self.fixed.items()
         }
         self._electron = names.index("e")
+        if self.cross_field is not None:
+            if self.species[self._electron].diffusion is not None:
+                raise ValueError(
+                    "magnetized electrons take the Einstein relation, not a diffusion"
+                )
+            for reaction in self.cross_field.collisions:
+                target = CrossFieldTransport.target(reaction)
+                if target not in self._fixed:
+                    raise ValueError(
+                        f"{reaction.name}: the target {target!r} must be a fixed species"
+                    )
+        #: the fixed densities on the faces: the mean of the two cells, the cell at an end
+        self._fixed_faces = {
+            name: np.concatenate([n[:1], 0.5 * (n[:-1] + n[1:]), n[-1:]])
+            for name, n in self._fixed.items()
+        }
 
     # -- the boundaries -------------------------------------------------------------
 
@@ -711,6 +911,20 @@ class Fluid1D:
         u[:, -1] = potential
         return u.ravel()
 
+    def _cross_field_coefficients(
+        self, fluid: FluidSpecies, t_face: np.ndarray
+    ) -> dict[str, np.ndarray]:
+        """The `CrossFieldTransport.coefficients` of the electrons on the faces."""
+        assert self.cross_field is not None
+        context = self.cross_field.context(
+            self.faces,
+            t_face,
+            self._fixed_faces,
+            fluid.mobility,
+            self.gas_temperature,
+        )
+        return self.cross_field.coefficients(context)
+
     # -- fluxes ---------------------------------------------------------------------
 
     def _coefficients(
@@ -725,6 +939,9 @@ class Fluid1D:
             t_face = np.empty(faces)
             t_face[1:-1] = 0.5 * (te[:-1] + te[1:])
             t_face[0], t_face[-1] = te[0], te[-1]
+            if self.cross_field is not None:
+                magnetized = self._cross_field_coefficients(fluid, t_face)
+                return magnetized["mobility"], magnetized["diffusion"]
         else:
             t_face = np.full(faces, self.gas_temperature)
         return mu, mu * t_face
@@ -742,6 +959,28 @@ class Fluid1D:
             else:
                 efield[face] = condition.value
         return efield
+
+    def electric_field(self, state: FluidState) -> np.ndarray:
+        """``E`` (V/m) on the faces of a state, the ends from the potential boundaries."""
+        return self._field(np.asarray(state.potential, dtype=float))
+
+    def transport(self, state: FluidState) -> dict[str, np.ndarray]:
+        """The electrons' transport on the faces of a state.
+
+        ``mobility`` (m^2/(V s)) and ``diffusion`` (m^2/s); with ``cross_field`` also
+        ``magnetic_field`` (T), ``collision_frequency`` (``nu_m``),
+        ``anomalous_collision_frequency`` (``nu_ano``, 1/s) and ``hall_parameter``
+        (``omega_ce / nu``).
+        """
+        fluid = self.species[self._electron]
+        te = np.asarray(state.electron_temperature, dtype=float)
+        mu, d = self._coefficients(fluid, te)
+        out = {"mobility": mu, "diffusion": d}
+        if self.cross_field is not None:
+            t_face = np.concatenate([te[:1], 0.5 * (te[:-1] + te[1:]), te[-1:]])
+            out.update(self._cross_field_coefficients(fluid, t_face))
+            out["magnetic_field"] = self.cross_field.field_at(self.faces)
+        return out
 
     def _sg(
         self,
@@ -1113,14 +1352,21 @@ class Fluid1D:
     def _jacobian(
         self, unknowns: np.ndarray, previous, dt, scales: np.ndarray | None = None
     ) -> sp.csc_matrix:
-        """The Jacobian by central differences, three cells apart per evaluation."""
+        """The Jacobian by central differences, on a colouring of the cells.
+
+        A residual depends on its neighbours (three colours), and with a species
+        with momentum on the next neighbours too, through the upwinded momentum flux
+        (five colours).
+        """
         nvar, cells = self._nvar, self.cells
         if scales is None:
             scales = self._scales(unknowns)
+        reach = 2 if self._momentum else 1
+        colours = 2 * reach + 1
         rows, cols, vals = [], [], []
         for k in range(nvar):
-            for colour in range(3):
-                index = np.arange(colour, cells, 3) * nvar + k
+            for colour in range(colours):
+                index = np.arange(colour, cells, colours) * nvar + k
                 step = 1.0e-6 * np.maximum(1.0, np.abs(unknowns[index]))
                 plus, minus = unknowns.copy(), unknowns.copy()
                 plus[index] += step
@@ -1129,10 +1375,10 @@ class Fluid1D:
                     self._residual(plus, previous, dt, scales)
                     - self._residual(minus, previous, dt, scales)
                 ).reshape(cells, nvar)
-                for offset in (-1, 0, 1):
-                    target = np.arange(colour, cells, 3) + offset
+                for offset in range(-reach, reach + 1):
+                    target = np.arange(colour, cells, colours) + offset
                     ok = (target >= 0) & (target < cells)
-                    source = np.arange(colour, cells, 3)[ok]
+                    source = np.arange(colour, cells, colours)[ok]
                     target = target[ok]
                     block = change[target] / step[ok][:, None]
                     for j in range(nvar):
@@ -1215,9 +1461,8 @@ class Fluid1D:
             "pseudo_time": r"\Delta t \leftarrow \text{growth}\cdot\Delta t \text{ after a step}, \qquad \Delta t \leftarrow \Delta t / 4 \text{ after a failure}",
         },
         assumptions=(
-            r"the Jacobian on a 3-colouring of the cells (a residual depends on its neighbours only), `spsolve`; at most 30 iterations",
+            r"the Jacobian on a 3-colouring of the cells (a residual depends on its neighbours only), a 5-colouring with a momentum species (its upwinded $\Pi$ reaches the next neighbours), `spsolve`; at most 30 iterations",
             r"stops growing once a step of at least `max_dt` succeeds (at most `max_steps`), or fails below $10^{-6}$ of the first step",
-            r"with a momentum species the upwinded $\Pi$ reaches two cells, which the colouring misses: only the convergence rate can suffer",
         ),
     )
     def steady_state(
