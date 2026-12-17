@@ -18,6 +18,10 @@ gas coupled to it (`fluidplasma.spatial.neutrals`).
 momentum and quasineutral electrons with an anomalous collision frequency and an
 energy equation with wall losses, the discharge current from the voltage
 (`fluidplasma.hall`).
+`fluidplasma.quasilinear` turns the linear spectrum of the electron-cyclotron drift and
+modified two-stream instabilities (`fluidplasma.dispersion.CyclotronDispersion`) and a
+saturation rule into an anomalous electron collision frequency, a first physics-based
+closure for that model.
 
 `DriftFluid2D` is the axial-azimuthal plane of a magnetron discharge, a drift fluid with
 Hall-tensor electrons, inertial ions, the gas and Poisson's equation, in which spokes grow
