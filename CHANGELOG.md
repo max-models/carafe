@@ -25,6 +25,29 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   1/16 it reaches a steady state with a hump in front of the anode, ions leaving at about
   18 km/s and T_e peaking near 60 eV; with the thruster's two-zone 1/160 the region between the
   anode and the source starves and half of the voltage falls across the first cell.
+- `fluidplasma.quasilinear`: the anomalous electron collision frequency of the ECDI/MTSI
+  spectrum. `QuasilinearTransport` solves `CyclotronDispersion` on a ``(k_z, k_y)`` grid,
+  saturates each unstable mode by `IonTrapping`, `MixingLength` or `FixedLevel` (one free
+  constant each, capped at ``e |delta phi| = T_e``) and turns the quasilinear
+  electron-wave friction ``<delta n delta E_y> = -(eps_0 k^2 k_y / 2e) |delta phi|^2 Im
+  chi_e`` (`mode_force`, ``chi_e`` at the complex ``omega``) into
+  ``nu_ano = e <delta n delta E_y> / (m_e n V_d)`` and the flux
+  ``Gamma_x = <delta n delta E_y> / B``, from the fastest mode or a growth-weighted average.
+  `anomalous_profile` evaluates it along 1D profiles and `QuasilinearClosure` is a
+  `HallThruster1D` closure given the electric field profile. For the Hall-thruster ECDI
+  (xenon, 20 mT, 2e4 V/m, 1e17 m^-3, 10 eV) Lafleur's ion trapping with ``C = 1`` gives
+  ``nu_ano / omega_ce = 0.33`` (fastest mode) or 0.10 (growth-weighted).
+- `fluidplasma.dispersion.CyclotronDispersion` on a `DriftPlasma`: the kinetic
+  electrostatic relation of the electron-cyclotron drift (ECDI) and modified two-stream
+  (MTSI) instabilities, with magnetised drifting Maxwellian electrons (the Bernstein sum
+  over ``Gamma_n(b) Z(zeta_n)``, cut where ``Gamma_n`` falls below 1e-14, and its exact
+  ``k_z = 0`` form) and unmagnetised warm or cold ions with a flow. `solve` (Newton from
+  a guess), `roots` (grid search of a box), `scan` (a branch over ``k_y`` and ``k_z``),
+  `spectrum` and `fastest_mode` (the fastest growth over a ``(k_z, k_y)`` grid). The
+  tests check the Bernstein waves (to ``n omega_ce`` and ``omega_UH`` as ``k rho_e -> 0``),
+  the ``k_z -> 0`` limit, the cold-fluid MTSI quartic, the drift-driven ion-acoustic
+  limit at large ``k_z`` and the ECDI bands of a Hall thruster. `plasma_dispersion_function`
+  now uses four terms of its asymptotic series beyond ``|zeta| = 30``.
 - `MHD2D(..., backend="cupy")`: the per-patch work buffers, the seven kernels and the
   stable-step reduction on the GPU, through cunumpy's dispatch. The fields stay NumPy
   because patchwork exchanges their halos, refluxes and restricts them on the host, so each
