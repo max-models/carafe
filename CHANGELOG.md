@@ -14,6 +14,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are dependencies, and the names are no longer importable from fluidplasma.
 - The sputter wind functions moved from `magnetron` to `fluidplasma.sputter_wind`.
 - The `datasets` helpers (`variable`, `stack`) moved to `plasmacoll.datasets`.
+- The units helpers now come from the plasma-params package (`plasma_params.units`).
 
 ### Added
 
@@ -371,7 +372,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   model, the magnetron, `Fluid1D`, `Fluid2D`, the RF driver and the inductive fields, the
   neutralizer, the gas dynamics, the neutral gas, the dispersion relations and the drift fluid)
   takes an astropy Quantity, a string such as `"1e14 cm^-3"` or a number in its documented
-  unit, converted once with `plasmacoll.units`; the stored units are unchanged. Adds
+  unit, converted once with `plasma_params.units`; the stored units are unchanged. Adds
   `astropy` to the test extra.
 - Method cards (methodcard) on the equations of the models: the reactions, the global model
   (cusps, wall areas, gas temperature, the steady state), the OpenCR rates, the neutralizer

@@ -15,8 +15,8 @@ from gasdynamics import ARGON_MASS, Boundary, ThermalRelaxation, binary_diffusio
 from gasdynamics.model import GasDynamics
 from globalplasma.magnetron import Magnetron, WindEfficiency
 from methodcard import method
+from plasma_params.units import to_array
 from plasmacoll.constants import ATOMIC_MASS, BOLTZMANN, ELEMENTARY_CHARGE
-from plasmacoll.units import to_array
 
 __all__ = [
     "WIND_CHANNEL_WIDTH",

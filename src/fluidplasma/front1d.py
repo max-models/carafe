@@ -93,13 +93,13 @@ import numpy as np
 import xarray as xr
 from gasdynamics import LIMITERS
 from methodcard import ConvergenceProblem, method
+from plasma_params.units import to_unit
 from plasmacoll.constants import (
     ATOMIC_MASS,
     BOLTZMANN,
     ELEMENTARY_CHARGE,
 )
 from plasmacoll.datasets import variable
-from plasmacoll.units import to_unit
 from scipy.linalg import lu_factor, lu_solve
 from scipy.optimize import root_scalar
 from scipy.special import erf

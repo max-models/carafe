@@ -35,9 +35,9 @@ from typing import Any
 import numpy as np
 import xarray as xr
 from methodcard import method
+from plasma_params.units import to_array
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.rates import rate_coefficient
-from plasmacoll.units import to_array
 from scipy.integrate import cumulative_trapezoid
 
 __all__ = [

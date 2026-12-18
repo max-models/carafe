@@ -80,9 +80,9 @@ from gasdynamics import LIMITERS
 from globalplasma.reactions import Reaction
 from globalplasma.species import Species
 from methodcard import method
+from plasma_params.units import convert_units, unit_field
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import convert_units, unit_field
 from scipy.linalg import solve_banded
 from scope_profiler import profile
 

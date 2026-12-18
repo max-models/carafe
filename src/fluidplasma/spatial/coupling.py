@@ -40,7 +40,7 @@ import numpy as np
 from globalplasma.driver import DriverState, RFDriver
 from globalplasma.global_model import GlobalState
 from methodcard import method
-from plasmacoll.units import convert_units, to_unit, unit_field, unit_metadata
+from plasma_params.units import convert_units, to_unit, unit_field, unit_metadata
 
 from fluidplasma.spatial.fluid import Fluid, FluidState
 from fluidplasma.spatial.grid import CellField

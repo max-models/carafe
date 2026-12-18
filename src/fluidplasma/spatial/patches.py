@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import scipy.sparse as sp
-from plasmacoll.units import to_array, to_unit
+from plasma_params.units import to_array, to_unit
 
 from fluidplasma.spatial.grid import AxisBoundary, CellField, Geometry, TransportFaces
 

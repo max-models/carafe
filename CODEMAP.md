@@ -91,7 +91,7 @@ rules/                 GitHub branch-protection rulesets for devel and main (JSO
 Common building blocks. Every model takes `Species` and `Reaction` objects (or its own
 fixed chemistry, e.g. argon fits in driftfluid2d.py, xenon in hall.py). `Reaction` gets its
 rate from plasmacoll: `from_cross_section` / `from_process` build a `plasmacoll` `RateTable`
-declared with `plasmacoll.units.unit_field`/`unit_metadata` and converted once in
+declared with `plasma_params.units.unit_field`/`unit_metadata` and converted once in
 `__post_init__` by `convert_units`. Results have `to_dataset()` (xarray, with `long_name` and
 `units` attributes, built with `datasets.variable`); `datasets.stack` joins scans.
 
@@ -192,7 +192,7 @@ from these cards.
 
 - Units: SI except temperatures and energies in eV (`T_e`, `T_g`, energy losses, yields'
   energies); densities m^-3. Every physical setting also accepts an astropy Quantity or a
-  string like `"300 K"`, `"1 Pa"`, converted once at construction (plasmacoll.units).
+  string like `"300 K"`, `"1 Pa"`, converted once at construction (plasma_params.units).
 - MHD2D/MHD3D are not in SI: Heaviside-Lorentz units with `mu_0 = 1`.
 - The electron species must be named `"e"`; reactions refer to species by name. Species
   not carried by a fluid model (the gas) go in `fixed`.

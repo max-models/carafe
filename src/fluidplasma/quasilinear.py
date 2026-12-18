@@ -46,9 +46,9 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 import xarray as xr
 from methodcard import method
+from plasma_params.units import convert_units, unit_field
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import convert_units, unit_field
 
 from fluidplasma.dispersion import XENON_MASS, CyclotronDispersion, DriftPlasma
 from fluidplasma.dispersion.cyclotron import GROWTH_THRESHOLD

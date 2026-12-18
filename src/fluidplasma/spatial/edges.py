@@ -33,7 +33,7 @@ from typing import Any, Literal
 import numpy as np
 import scipy.sparse as sp
 from methodcard import method
-from plasmacoll.units import to_unit
+from plasma_params.units import to_unit
 
 __all__ = ["EdgeGrid", "SideBoundary", "edge_average"]
 
