@@ -26,6 +26,7 @@ dependencies = [
   "globalplasma>=0.1.0",
   "methodcard",
   "numpy",
+  "plasma-params",
   "plasmacoll[xarray]>=0.6.0",
   "scope-profiler>=0.8.0",
   "scipy",
@@ -111,6 +112,7 @@ gasdynamics = { git = "https://github.com/max-models/gasdynamics", branch = "dev
 globalplasma = { git = "https://github.com/max-models/globalplasma", branch = "devel" }
 methodcard = { git = "https://github.com/max-models/methodcard", branch = "devel" }
 patchwork-amr = { git = "https://github.com/max-models/patchwork", branch = "devel" }
+plasma-params = { git = "https://github.com/max-models/plasma-params", branch = "devel" }
 plasma-plots = { git = "https://github.com/max-models/plasma-plots", branch = "devel" }
 plasmacoll = { git = "https://github.com/max-models/plasmacoll", branch = "devel" }
 scope-profiler = { git = "https://github.com/max-models/scope-profiler", branch = "devel" }

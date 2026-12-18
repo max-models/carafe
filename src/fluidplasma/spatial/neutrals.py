@@ -104,9 +104,9 @@ from globalplasma.global_model import WallReaction
 from globalplasma.reactions import Reaction
 from globalplasma.species import Species
 from methodcard import Rule, method
+from plasma_params.units import convert_units, rate_to_si, to_array, to_unit, unit_field
 from plasmacoll.constants import BOLTZMANN, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import convert_units, rate_to_si, to_array, to_unit, unit_field
 from scipy.special import erf
 from scope_profiler import profile
 

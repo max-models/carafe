@@ -76,9 +76,15 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 import xarray as xr
 from methodcard import Rule, method
+from plasma_params.units import (
+    convert_units,
+    to_array,
+    to_unit,
+    unit_field,
+    unit_metadata,
+)
 from plasmacoll.constants import ATOMIC_MASS, ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
 from scope_profiler import profile
 
 from fluidplasma._profiling import _PROFILE_TAGS

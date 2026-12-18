@@ -48,10 +48,10 @@ from globalplasma.magnetron import (
 from globalplasma.reactions import Reaction
 from globalplasma.species import ELECTRON, Species
 from methodcard import method
+from plasma_params.units import convert_units, unit_field
 from plasmacoll.argon import ARGON_MASS
 from plasmacoll.constants import ATOMIC_MASS, BOLTZMANN, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import convert_units, unit_field
 
 from fluidplasma.fluid1d import (
     AnomalousClosure,

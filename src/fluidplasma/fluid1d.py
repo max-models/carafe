@@ -77,9 +77,15 @@ from globalplasma.global_model import VolumeSource
 from globalplasma.reactions import Reaction
 from globalplasma.species import Species
 from methodcard import ConvergenceProblem, Rule, method
+from plasma_params.units import (
+    convert_units,
+    to_array,
+    to_unit,
+    unit_field,
+    unit_metadata,
+)
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import convert_units, to_array, to_unit, unit_field, unit_metadata
 from scope_profiler import profile
 
 from fluidplasma._profiling import _PROFILE_TAGS

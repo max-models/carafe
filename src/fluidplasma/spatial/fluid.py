@@ -137,9 +137,9 @@ import scipy.sparse.linalg as spla
 import xarray as xr
 from globalplasma.reactions import Reaction
 from methodcard import ConvergenceProblem, method
+from plasma_params.units import to_array, to_unit
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import to_array, to_unit
 from scope_profiler import profile
 
 from fluidplasma._profiling import _PROFILE_TAGS

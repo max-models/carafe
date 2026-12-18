@@ -79,9 +79,9 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 import xarray as xr
 from methodcard import ConvergenceProblem, Rule, method
+from plasma_params.units import to_array, to_unit
 from plasmacoll.constants import ELECTRON_MASS, ELEMENTARY_CHARGE
 from plasmacoll.datasets import variable
-from plasmacoll.units import to_array, to_unit
 from scipy.constants import mu_0 as MU_0
 
 from fluidplasma.spatial.grid import (

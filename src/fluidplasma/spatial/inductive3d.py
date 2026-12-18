@@ -71,7 +71,7 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from methodcard import Rule, method
-from plasmacoll.units import convert_units, to_unit, unit_field, unit_metadata
+from plasma_params.units import convert_units, to_unit, unit_field, unit_metadata
 from scipy.constants import mu_0 as MU_0
 
 from fluidplasma.spatial.cutcell import cut_cells as cut_cells_of

@@ -60,8 +60,8 @@ from typing import Any, cast
 import numpy as np
 import xarray as xr
 from methodcard import Rule, method
+from plasma_params.units import convert_units, to_unit, unit_field, unit_metadata
 from plasmacoll.constants import ATOMIC_MASS, ELECTRON_MASS, ELEMENTARY_CHARGE
-from plasmacoll.units import convert_units, to_unit, unit_field, unit_metadata
 from scipy.special import wofz
 
 from fluidplasma.dispersion.eigenmodes import (
